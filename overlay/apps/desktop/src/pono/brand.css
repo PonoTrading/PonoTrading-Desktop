@@ -1,0 +1,38 @@
+@font-face{font-family:Inter;src:url(./inter-latin-variable.woff2);font-weight:100 900;font-display:swap}
+@font-face{font-family:"Pono Editorial";src:url(./instrument-serif-normal.woff2);font-display:swap}
+@font-face{font-family:"Pono Editorial";src:url(./instrument-serif-italic.woff2);font-style:italic;font-display:swap}
+:root[data-hermes-theme='pono']{--portal-font-body:var(--dt-font-chosen,Inter),sans-serif;--portal-font-display:var(--dt-font-chosen,"Pono Editorial"),Georgia,serif;--dt-font-sans:Inter,sans-serif;--portal-raw-navy:#191613;--portal-raw-navy-channels:25 22 19;--portal-raw-white:#faf5e8;--portal-raw-black:#100f0e;--portal-raw-blue:#c9a060;--portal-raw-blue-ink-dark:#edcb90}
+:root[data-hermes-theme='pono']:not([data-portal-accent]){--portal-raw-accent:#d9b879;--portal-raw-accent-on:#19140e;--portal-raw-accent-ink-light:#77501b;--portal-raw-accent-ink-dark:#edcb90}
+.pono-entry{position:fixed;inset:0;display:flex;overflow:auto;background:radial-gradient(ellipse at 50% 0%,#30271c,transparent 64%),#100f0e;color:#faf5e8;font:14px/1.45 Inter,sans-serif;text-align:center;padding:44px 18px 24px;color-scheme:dark}
+.pono-drag{position:fixed;inset:0 0 auto;height:36px;-webkit-app-region:drag}
+.pono-entry section{width:min(100%,410px);margin:auto;padding:30px 36px 24px;background:#1b1916;border:1px solid #493d2e;border-radius:18px;box-shadow:0 18px 65px #0004}
+.pono-word{display:flex;align-items:center;justify-content:center;gap:5px;color:#edcb90;font-weight:600;font-size:18px;letter-spacing:-.5px}
+.pono-word img{width:43px}
+.pono-entry h1{font:400 44px/1.08 "Pono Editorial",serif;letter-spacing:-.025em;margin:16px 0 5px}
+.pono-entry p{color:#c8bcab;margin-bottom:22px;font-size:13px}
+.pono-entry button{cursor:pointer;display:block;margin:14px auto 0;color:#edcb90;font-weight:500;font-size:13px}
+.pono-entry button:disabled{opacity:.65;cursor:wait}
+.pono-entry button:hover,.pono-entry a:hover{filter:brightness(1.18);text-decoration:underline}
+.pono-entry input,.pono-entry .pono-action,.pono-entry .pono-discord{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;padding:0 13px;height:43px;background:#2b261f;border:1px solid #534634;color:#faf5e8;border-radius:8px;font-size:14px}
+.pono-entry .pono-action{background:#ddb87a;color:#1a140d;border:none;font-weight:650;margin-top:20px}
+.pono-entry .pono-local{color:#c8bcab;margin:10px auto 20px}
+.pono-or{display:flex;gap:14px;align-items:center;color:#bcae99;font-size:12px;margin:19px 0 14px}
+.pono-or:before,.pono-or:after{content:'';height:1px;background:#40372c;flex:1}
+.pono-entry label{display:block;text-align:left;font-size:13px;margin:12px 0;color:#eddfc9}
+.pono-entry input{margin-top:6px;background:#13120f;user-select:text}
+.pono-entry :focus-visible{outline:2px solid #edcb90;outline-offset:2px}
+.pono-entry footer{display:flex;justify-content:center;gap:18px;font-size:11px;color:#bcae99;border-top:1px solid #40372c;padding-top:16px}
+.pono-entry [role=status]{margin:12px 0;color:#fac784}
+
+:root:not([data-hermes-theme='pono']) .pono-entry{background:var(--ui-bg-chrome);color:var(--foreground);font-family:var(--dt-font-sans)}
+:root:not([data-hermes-theme='pono']) .pono-entry section{background:var(--card);border-color:var(--border)}
+:root:not([data-hermes-theme='pono']) .pono-entry :is(p,label,button,footer,.pono-or,.pono-word){color:inherit}
+:root:not([data-hermes-theme='pono']) .pono-entry h1{font-family:inherit;font-size:30px}
+:root:not([data-hermes-theme='pono']) .pono-entry .pono-action{background:var(--primary);color:var(--primary-foreground)}
+:root[data-shell='portal'] .portal-nav-header .portal-nav-wing-badge{background:transparent;width:2rem;height:2rem;display:grid;place-items:center}
+:root[data-shell='portal'] button.portal-nav-wing-badge:hover{background:#cdab7426}
+:root[data-shell='portal'] .portal-nav-header .portal-nav-wing-badge img{width:100%;height:100%;object-fit:contain}
+:root[data-hermes-theme='pono'] .portal-nav-brand{font:600 15px Inter,sans-serif;letter-spacing:-.025em}
+:root[data-hermes-theme='pono'].dark .portal-nav-brand{color:#edcb90}
+:root[data-hermes-theme='pono'] .portal-agent-orb[data-avatar-index='30']:not([data-inverted]){background:#211e19 url(./favicon.png) center/contain no-repeat}
+:root[data-hermes-theme='pono'] .portal-agent-orb[data-avatar-index='30']:not([data-inverted]) > span{visibility:hidden}

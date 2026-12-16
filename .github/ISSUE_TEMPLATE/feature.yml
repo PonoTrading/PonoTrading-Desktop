@@ -1,0 +1,19 @@
+name: Workflow proposal
+description: Suggest a study, connector, skill or usability improvement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do in a trading session?
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: What synthetic example would show that it works?
+    validations:
+      required: true
+  - type: textarea
+    id: permissions
+    attributes:
+      label: Data permissions, costs and offline behavior

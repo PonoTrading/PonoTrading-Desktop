@@ -1,0 +1,8 @@
+body:
+  - type: textarea
+    attributes:
+      label: What recurring task takes time away from trading?
+      description: Describe one example with fictional data. Leave out credentials and account numbers.
+  - type: textarea
+    attributes:
+      label: What result could another trader verify?

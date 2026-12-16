@@ -1,0 +1,19 @@
+name: Bug report
+description: Reproduce a problem with synthetic data
+body:
+  - type: markdown
+    attributes:
+      value: Do not post credentials, account details, real exports or security reports.
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system, architecture and revision
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps, expected result and actual result
+      description: For calculations include synthetic bars, time zone and session rules.
+    validations:
+      required: true
