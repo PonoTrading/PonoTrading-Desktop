@@ -1,6 +1,6 @@
 # Platform checks
 
-The first push creating public `main` starts three independent GitHub Actions jobs. Later runs are manual under **Actions → PonoTrading desktop checks → Run workflow**. The jobs use standard hosted runners, run the data tests, build from source and open a temporary local profile. They do not publish installers or use broker credentials.
+The first push creating public `main` starts three independent GitHub Actions jobs. Later runs are manual under **Actions → PonoTrading desktop checks → Run workflow**. Choose **all** or one runner. Use **macos-latest** for an additional Apple Silicon check against the current GitHub image. The jobs use standard hosted runners, run the data tests, build from source and open a temporary local profile. They do not publish installers or use broker credentials.
 
 | Runner | Target | Local test from a fresh source checkout |
 | --- | --- | --- |

@@ -1,6 +1,18 @@
 name: PonoTrading desktop checks
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Standard hosted runner
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - windows-2025
+          - macos-15
+          - macos-latest
+          - ubuntu-24.04
   push:
     branches: [main]
 permissions:
@@ -12,7 +24,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-15, ubuntu-24.04]
+        os: >-
+          ${{ fromJSON((github.event_name == 'push' || inputs.platform == 'all')
+          && '["windows-2025","macos-15","ubuntu-24.04"]'
+          || format('["{0}"]', inputs.platform)) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:
