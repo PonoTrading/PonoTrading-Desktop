@@ -1,11 +1,11 @@
 # Platform checks
 
-The first push creating public `main` starts three independent GitHub Actions jobs. Later runs are manual under **Actions → PonoTrading desktop checks → Run workflow**. Choose **all** or one runner. Use **macos-latest** for an additional Apple Silicon check against the current GitHub image. The jobs use standard hosted runners, run the data tests, build from source and open a temporary local profile. They do not publish installers or use broker credentials.
+The first push creating public `main` starts three independent GitHub Actions jobs. Later runs are manual under **Actions → PonoTrading desktop checks → Run workflow**. Choose **all** or one runner. The default Mac check uses **macos-latest**. Choose **macos-15** for the older image. The jobs use standard hosted runners, run the data tests, build from source and open a temporary local profile. A setup job downloads the upstream source once and shares it as a one-day workflow artifact. Each runner independently checks its SHA-256 digest before extraction. The jobs do not publish installers or use broker credentials.
 
 | Runner | Target | Local test from a fresh source checkout |
 | --- | --- | --- |
 | Windows 2025 | x64 | `python prepare.py` then `.\build\desktop\Start-PonoTrading.ps1 -Smoke` in PowerShell |
-| macOS 15 | Apple Silicon | `python3 prepare.py` then `bash build/desktop/Start-PonoTrading.sh --smoke` |
+| macOS latest or 15 | Apple Silicon | `python3 prepare.py` then `bash build/desktop/Start-PonoTrading.sh --smoke` |
 | Ubuntu 24.04 | x64 | `python3 prepare.py` then `bash build/desktop/Start-PonoTrading.sh --smoke` |
 
 Install the prerequisites in the [README](../README.md) first. Run preparation once per checkout. On Windows use a short path such as `C:\Pono`. If the source is already assembled, run only the launcher command. A successful test prints `PonoTrading local workspace ready` with the OS and architecture and exits successfully. It checks the title, theme, Discord button, local gateway connection and welcome screen. It does not authenticate with Discord or place trades.

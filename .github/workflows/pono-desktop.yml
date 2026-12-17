@@ -18,15 +18,36 @@ on:
 permissions:
   contents: read
 jobs:
-  desktop:
+  source:
     # Run automatically only on creation of public main. Later runs are manual.
     if: github.event_name == 'workflow_dispatch' || (github.event.created && github.event.repository.private == false)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Retrieve and verify pinned upstream archive once
+        run: |
+          url=$(python3 -c 'from prepare import URL; print(URL)')
+          digest=$(python3 -c 'from prepare import SHA; print(SHA)')
+          curl --fail --location --retry 4 --retry-max-time 300 --output upstream.tar.gz "$url"
+          echo "$digest  upstream.tar.gz" | sha256sum --check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-upstream
+          path: upstream.tar.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+  desktop:
+    needs: source
     strategy:
       fail-fast: false
       matrix:
         os: >-
           ${{ fromJSON((github.event_name == 'push' || inputs.platform == 'all')
-          && '["windows-2025","macos-15","ubuntu-24.04"]'
+          && '["windows-2025","macos-latest","ubuntu-24.04"]'
           || format('["{0}"]', inputs.platform)) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
@@ -47,7 +68,10 @@ jobs:
         run: |
           uv run --no-project --python 3.14 python -m unittest discover -s tests
           uv run --no-project --python 3.14 python -m unittest discover -s overlay/tests/skills -p "test_pono*.py"
-      - run: uv run --no-project --python 3.14 python prepare.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-upstream
+      - run: uv run --no-project --python 3.14 python prepare.py --archive upstream.tar.gz
       - if: runner.os == 'Windows'
         shell: pwsh
         working-directory: build/desktop
