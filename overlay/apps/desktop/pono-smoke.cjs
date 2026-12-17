@@ -19,12 +19,14 @@ async function smoke() {
     assert.equal(await page.title(), 'PonoTrading')
     assert.equal(await page.locator('html').getAttribute('data-hermes-theme'), 'pono')
     await page.getByText(/Continue locally/).click()
-    const later = page.getByText(/choose a provider later/i).first()
-    // The provider picker is optional. The sidebar is mounted beneath it when the gateway is ready.
-    await page.getByText('Connected', {exact:true}).first().waitFor({state:'attached',timeout:120000})
-    if (await later.isVisible()) await later.click()
-    await page.getByText('Welcome to PonoTrading',{exact:true}).first().waitFor({state:'attached',timeout:60000})
-    assert.match(await page.locator('body').innerText(), /PonoTrading/)
+    // The picker and workspace render independently after the gateway connects.
+    const later = page.getByRole('button', {name:/choose a provider later/i})
+    await page.getByText('Connected', {exact:true}).filter({visible:true}).first().waitFor({timeout:120000})
+    // A clean test profile has no provider. Explicitly dismiss the first-run prompt.
+    await later.click({timeout:60000})
+    await later.waitFor({state:'hidden',timeout:15000})
+    await page.waitForFunction(() => document.body.innerText.includes('Welcome to PonoTrading'), null, {timeout:60000})
+    assert.match(await page.locator('body').innerText(), /New chat/i)
     console.log('PonoTrading local workspace ready', process.platform, process.arch)
   } finally { await app.close() }
 }
