@@ -21,6 +21,7 @@ async function smoke() {
     await page.getByText(/Continue locally/).click()
     // The picker and workspace render independently after the gateway connects.
     const later = page.getByText(/choose a provider later/i).first()
+    const skip = page.getByRole('button', {name:'Skip setup', exact:true}).first()
     const tour = page.locator('.discovery-welcome-action').filter({hasText:/^(Make it yours|Look around|Let.s get to work)$/i, visible:true}).first()
     await page.getByText('Connected', {exact:true}).filter({visible:true}).first().waitFor({timeout:120000})
     // A configured runner can skip the provider picker and welcome splash.
@@ -32,8 +33,9 @@ async function smoke() {
       // on the active controls, then retry the editor.
       const deadline = Date.now() + 60000
       while (true) {
-        for (const button of [later, decline, tour]) {
+        for (const button of [skip, later, decline, tour]) {
           if (await button.isVisible()) {
+            console.log('Onboarding:', button === skip ? 'skip setup' : button === later ? 'defer provider' : button === decline ? 'decline metrics' : 'tour')
             await (button === tour ? tour.press('Enter', {timeout:1500}) : button.click({timeout:1500})).catch(error => {
               if (error.name !== 'TimeoutError') throw error
             })
@@ -41,7 +43,7 @@ async function smoke() {
         }
         try {
           await editor.waitFor({timeout:1500})
-          if (await later.isVisible() || await tour.isVisible() || await decline.isVisible() ||
+          if (await skip.isVisible() || await later.isVisible() || await tour.isVisible() || await decline.isVisible() ||
               /CONNECTING/.test(await page.locator('body').innerText())) {
             if (Date.now() >= deadline) throw new Error('Onboarding did not finish')
             continue
@@ -60,6 +62,7 @@ async function smoke() {
     } catch (error) {
       const ui = await page.locator('body').innerText()
       console.error('Startup screens:', ['Welcome to PonoTrading','New chat','choose a provider later','Connect a model','Settings','Connected','Retry'].filter(label => ui.includes(label)))
+      console.error('Visible dialogs:', await page.locator('[role=dialog]:visible').count())
       console.error('Editor count:', await page.locator('[data-slot="composer-rich-input"]').count())
       throw error
     }
