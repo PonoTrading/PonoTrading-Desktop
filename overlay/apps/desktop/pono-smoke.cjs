@@ -62,6 +62,15 @@ async function smoke() {
     } catch (error) {
       const ui = await page.locator('body').innerText()
       console.error('Startup screens:', ['Welcome to PonoTrading','New chat','choose a provider later','Connect a model','Settings','Connected','Retry'].filter(label => ui.includes(label)))
+      // Only structural markers from the fresh test profile. Never print user content.
+      console.error('Workspace layout:', await page.evaluate(() => {
+        const node = document.querySelector('[data-slot="composer-rich-input"]')
+        const layout = []
+        for (let n = node; n; n = n.parentElement) {
+          if (!n.offsetWidth || !n.offsetHeight) layout.push(n.tagName + '.' + n.classList[0])
+        }
+        return {layout, overlays: [...document.querySelectorAll('[role=dialog], [aria-modal=true], [class*=splash], [class*=onboarding]')].filter(n => n.offsetHeight).map(n => n.classList[0]).slice(0,15)}
+      }))
       console.error('Visible dialogs:', await page.locator('[role=dialog]:visible').count())
       console.error('Editor count:', await page.locator('[data-slot="composer-rich-input"]').count())
       throw error

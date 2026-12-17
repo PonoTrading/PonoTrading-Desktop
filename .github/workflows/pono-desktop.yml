@@ -2,6 +2,10 @@ name: PonoTrading desktop checks
 on:
   workflow_dispatch:
     inputs:
+      archive_run:
+        description: Optional earlier run ID with an unexpired verified-upstream artifact
+        type: string
+        required: false
       platform:
         description: Standard hosted runner
         type: choice
@@ -17,6 +21,7 @@ on:
     branches: [main]
 permissions:
   contents: read
+  actions: read
 jobs:
   source:
     # Run automatically only on creation of public main. Later runs are manual.
@@ -27,11 +32,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/cache@v4
+        id: upstream
+        with:
+          path: upstream.tar.gz
+          key: upstream-${{ hashFiles('prepare.py') }}
+      - uses: actions/download-artifact@v4
+        if: steps.upstream.outputs.cache-hit != 'true' && inputs.archive_run != ''
+        with:
+          name: verified-upstream
+          run-id: ${{ inputs.archive_run }}
+          github-token: ${{ github.token }}
       - name: Retrieve and verify pinned upstream archive once
         run: |
           url=$(python3 -c 'from prepare import URL; print(URL)')
           digest=$(python3 -c 'from prepare import SHA; print(SHA)')
-          curl --fail --location --retry 4 --retry-max-time 300 --output upstream.tar.gz "$url"
+          if [ ! -f upstream.tar.gz ]; then
+            curl --fail --location --retry 4 --retry-max-time 300 --output upstream.tar.gz "$url"
+          fi
           echo "$digest  upstream.tar.gz" | sha256sum --check
       - uses: actions/upload-artifact@v4
         with:

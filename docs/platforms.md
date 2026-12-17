@@ -1,6 +1,6 @@
 # Platform checks
 
-The first push creating public `main` starts three independent GitHub Actions jobs. Later runs are manual under **Actions → PonoTrading desktop checks → Run workflow**. Choose **all** or one runner. The default Mac check uses **macos-latest**. Choose **macos-15** for the older image. The jobs use standard hosted runners, run the data tests, build from source and open a temporary local profile. A setup job downloads the upstream source once and shares it as a one-day workflow artifact. Each runner independently checks its SHA-256 digest before extraction. The jobs do not publish installers or use broker credentials.
+The first push creating public `main` starts three independent GitHub Actions jobs. Later runs are manual under **Actions → PonoTrading desktop checks → Run workflow**. Choose **all** or one runner. The default Mac check uses **macos-latest**. Choose **macos-15** for the older image. The jobs use standard hosted runners, run the data tests, build from source and open a temporary local profile. A setup job caches the pinned upstream source (the optional archive_run input can seed a cold cache from a previous run) and shares it as a one-day workflow artifact. Each runner independently checks its SHA-256 digest before extraction. The jobs do not publish installers or use broker credentials.
 
 | Runner | Target | Local test from a fresh source checkout |
 | --- | --- | --- |
