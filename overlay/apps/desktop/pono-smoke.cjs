@@ -20,13 +20,49 @@ async function smoke() {
     assert.equal(await page.locator('html').getAttribute('data-hermes-theme'), 'pono')
     await page.getByText(/Continue locally/).click()
     // The picker and workspace render independently after the gateway connects.
-    const later = page.getByRole('button', {name:/choose a provider later/i})
+    const later = page.getByText(/choose a provider later/i).first()
+    const tour = page.locator('.discovery-welcome-action').filter({hasText:/^(Make it yours|Look around|Let.s get to work)$/i, visible:true}).first()
     await page.getByText('Connected', {exact:true}).filter({visible:true}).first().waitFor({timeout:120000})
-    // A clean test profile has no provider. Explicitly dismiss the first-run prompt.
-    await later.click({timeout:60000})
-    await later.waitFor({state:'hidden',timeout:15000})
-    await page.waitForFunction(() => document.body.innerText.includes('Welcome to PonoTrading'), null, {timeout:60000})
-    assert.match(await page.locator('body').innerText(), /New chat/i)
+    // A configured runner can skip the provider picker and welcome splash.
+    // Prove the workspace accepts input without sending a message to any model.
+    const editor = page.locator('[data-slot="composer-rich-input"]').filter({visible:true}).first()
+    const decline = page.locator('.portal-usage-offer-action:not([data-tone])')
+    try {
+      // A second overlay may appear while the first is animating. Act
+      // on the active controls, then retry the editor.
+      const deadline = Date.now() + 60000
+      while (true) {
+        for (const button of [later, decline, tour]) {
+          if (await button.isVisible()) {
+            await (button === tour ? tour.press('Enter', {timeout:1500}) : button.click({timeout:1500})).catch(error => {
+              if (error.name !== 'TimeoutError') throw error
+            })
+          }
+        }
+        try {
+          await editor.waitFor({timeout:1500})
+          if (await later.isVisible() || await tour.isVisible() || await decline.isVisible() ||
+              /CONNECTING/.test(await page.locator('body').innerText())) {
+            if (Date.now() >= deadline) throw new Error('Onboarding did not finish')
+            continue
+          }
+          await editor.focus({timeout:1500})
+          break
+        } catch (error) {
+          if (error.name !== 'TimeoutError' || Date.now() >= deadline) throw error
+        }
+      }
+      await page.keyboard.type('PonoTrading startup check')
+      assert.match(await editor.innerText(), /PonoTrading startup check/)
+      await page.keyboard.press('ControlOrMeta+a')
+      await page.keyboard.press('Backspace')
+      assert.match(await page.locator('body').innerText(), /New chat/i)
+    } catch (error) {
+      const ui = await page.locator('body').innerText()
+      console.error('Startup screens:', ['Welcome to PonoTrading','New chat','choose a provider later','Connect a model','Settings','Connected','Retry'].filter(label => ui.includes(label)))
+      console.error('Editor count:', await page.locator('[data-slot="composer-rich-input"]').count())
+      throw error
+    }
     console.log('PonoTrading local workspace ready', process.platform, process.arch)
   } finally { await app.close() }
 }
