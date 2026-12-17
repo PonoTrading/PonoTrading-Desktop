@@ -10,7 +10,7 @@ async function smoke() {
   if (process.platform === 'linux' && !process.env.DISPLAY) args.unshift('--ozone-platform=headless','--disable-gpu')
   const app = await _electron.launch({
     executablePath: require('electron'), cwd: __dirname, args,
-    env: { ...process.env, PONO_HOME: join(temp,'profile'), HERMES_DESKTOP_USER_DATA_DIR: join(temp,'user') }
+    env: { ...process.env, HERMES_DESKTOP_ISOLATED_BACKEND: '1', PONO_HOME: join(temp,'profile'), HERMES_DESKTOP_USER_DATA_DIR: join(temp,'user') }
   })
   try {
     const page = await app.firstWindow({timeout:60000})

@@ -8,7 +8,7 @@ function Invoke-PonoStep {
     if ($LASTEXITCODE -ne 0) { throw "PonoTrading setup stopped at $Program ($LASTEXITCODE)" }
 }
 foreach ($program in @('uv','pnpm','node')) {
-    if (-not (Get-Command $program -ErrorAction SilentlyContinue)) { throw "Install $program first. See START-HERE.md" }
+    if (-not (Get-Command $program -ErrorAction SilentlyContinue)) { throw "Install $program first. See the repository README.md" }
 }
 if ((pnpm --version) -ne '12.15.0') { throw 'Use pnpm 12.15.0' }
 if ([int](node -p "process.versions.node.split('.')[0]") -lt 26) { throw 'Use Node 26 or later' }
