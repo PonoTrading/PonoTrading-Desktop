@@ -1,3 +1,4 @@
+import { propCommand } from './pono-prop-wire.ts'
 import { createHash } from 'node:crypto'
 import { link, lstat, mkdtemp, realpath, rmdir, unlink } from 'node:fs/promises'
 import path from 'node:path'
@@ -34,6 +35,7 @@ type Options = {
   getProfile: () => Profile
   notifySelectionChange: (owner: WebContents) => void
   script: () => string
+  propScript?: () => string
   dataRoot: () => string
   runtime: () => Promise<Runtime | null>
   importPick: (event: IpcMainInvokeEvent) => Promise<string | null>
@@ -380,6 +382,49 @@ export function registerPonoStoreIpc(
       event.sender.removeListener('destroyed', stop)
     }
   }
+  // Prop accounts are part of the same selected local/member workspace.
+  // The renderer cannot choose a script, data root, account or profile.
+  ipc.handle('hermes:pono-store:prop', async (event, raw): Promise<Analysis> => {
+    if (!allowed(event) || !opts.propScript) return fail('not-allowed', 'Open the main PonoTrading workspace to manage prop accounts.')
+    if (active) return fail('busy', 'Wait for the current local workspace action to finish.')
+    const payload = object(raw)
+    const request = payload && propCommand(payload)
+    if (!payload || !request) return fail('invalid-options', 'Choose a supported prop account action and valid fields.')
+    const current = status(event.sender)
+    if (payload.scopeGeneration !== current.generation) return stale()
+    const scope = currentScope(event.sender)
+    if (!scope || !scopeKey.test(scope.key)) return unavailable()
+    const controller = new AbortController()
+    active = { owner: event.sender, controller, mode: scope.mode }
+    const stop = () => controller.abort()
+    const stillCurrent = () => {
+      if (controller.signal.aborted || !allowed(event)) return false
+      const now = currentScope(event.sender)
+      return now !== null && matchesScope(scope, now)
+    }
+    event.sender.once('destroyed', stop)
+    try {
+      const runtime = await opts.runtime()
+      if (!stillCurrent()) return stale()
+      if (!runtime || !path.isAbsolute(runtime.python)) return fail('runtime', 'Local Python is not configured for this desktop build.')
+      const dataRoot = opts.dataRoot()
+      if (!allowedLocalPath(dataRoot)) return fail('file-unavailable', 'The local workspace path is unavailable.')
+      const workspace = 'desktop-profile-' + createHash('sha256').update(scope.profile).digest('hex')
+      const result = await runLocalJson({
+        runtime, script: opts.propScript(),
+        args: ['--data-root=' + dataRoot, '--account-id=' + scope.key, '--workspace-id=' + workspace, request.command, ...request.fields],
+        input: request.input, signal: controller.signal, ms: 60_000, limit: 9 * 1024 * 1024,
+        failure: classifyFailure, trustedSiblingImport: true
+      })
+      if (!stillCurrent()) return stale()
+      return result.ok ? { ok: true, result: onlyFields(result.result, request.outputKeys) } : result
+    } catch {
+      return stillCurrent() ? fail('local-store', 'The local prop account action could not finish.') : stale()
+    } finally {
+      if (active?.controller === controller) active = undefined
+      event.sender.removeListener('destroyed', stop)
+    }
+  })
   ipc.handle('hermes:pono-store:list', (event, raw) => execute(event, raw, 'list'))
   ipc.handle('hermes:pono-store:create', (event, raw) => execute(event, raw, 'create'))
   ipc.handle('hermes:pono-store:update', (event, raw) => execute(event, raw, 'update'))

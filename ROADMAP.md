@@ -12,6 +12,14 @@ PonoTrading Desktop adds a dedicated trading workspace to Hermes Desktop, not a 
 
 These are development capabilities, not evidence of a signed public release, real-time connection, or signed-in entitlement.
 
+## Expanded workstation increment (review branch)
+
+- **Research:** Session Study runs deterministic local historical price analysis. Choose an OHLC file and an explicit session schedule, or run the bundled fictional sample. Inspect coverage, gaps, true range, previous-session levels and realized volatility. Use the local CLI for bounded paged output and JSONL exports to Python, pandas, Polars, DuckDB or Jupyter. [Study reference](docs/local-session-study.md).
+- **Journal & ledger:** The local Prop Accounts view adds reusable, versioned templates, lifecycle and observed equity/fee/payout records in the selected workspace. Generic examples are editable; named firm templates are dated references, not automatic rules feeds or official payout eligibility checks. [Account reference](docs/local-prop-accounts.md).
+- **Markets:** Find official broker and data connection options from the setup catalog. TradingView and Webull can open native OAuth setup drafts. Other adapters document their verified prerequisites and setup steps; the app does not assume compatibility or a live connection. Users choose their own provider authorization and existing native tool permissions.
+- **Specialists:** Set up any of five built-in trading agent profiles from Research. Each is provisioned with local skills and a focused role using the native profile system; the user's chosen model and permissions still apply. Setup does not copy provider credentials, overwrite an existing profile, or install third-party plugins automatically. [Specialist reference](docs/specialists.md).
+- Contributor pull requests have a separate secret-free fixture workflow in the review branch, with the full platform build and official distribution still separate. Hosted runs and signed downloads must be independently verified before claiming release readiness.
+
 ## Next integration milestones
 
 1. **Provider-specific imports.** Expand supported NinjaTrader/TradingView price mappings and add verified vendor-specific journal/FundedFlow import and reconciliation paths. Test session dates, offset timestamps, duplicates, mixed symbols, fees and partial closes; preserve raw provenance. No silent deduplication across accounts.

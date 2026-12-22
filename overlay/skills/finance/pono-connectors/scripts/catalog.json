@@ -1,0 +1,311 @@
+[
+  {
+    "id": "tradingview",
+    "name": "TradingView",
+    "kind": "official_remote_mcp",
+    "docs": "https://www.tradingview.com/mcp/docs/",
+    "endpoint": "https://mcp.tradingview.com/mcp",
+    "setup": "Use provider browser OAuth on an eligible plan. Personal interactive research only; no automated trading, trade decisions, redistribution, or data feed for Pono.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "hermes_remote_oauth",
+      "requires": [
+        "Eligible TradingView plan",
+        "Provider browser approval"
+      ],
+      "connection_requires_user_approval": true
+    }
+  },
+  {
+    "id": "webull",
+    "name": "Webull",
+    "kind": "official_remote_mcp",
+    "docs": "https://developer.webull.com/apis/docs/AI-friendly-Resources/mcp/",
+    "endpoint": "https://api.webull.com/mcp",
+    "setup": "Start with Non-Trading for research and confirm market-data permissions. Any additional broker-authorized capabilities are configured separately using native user-controlled permissions. The old official local Apache-2.0 repository is archived; prefer Cloud MCP.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "hermes_remote_oauth",
+      "requires": [
+        "Eligible Webull account",
+        "Verify provider grants only Non-Trading access"
+      ],
+      "connection_requires_user_approval": true
+    }
+  },
+  {
+    "id": "ibkr",
+    "name": "Interactive Brokers",
+    "kind": "official_remote_mcp",
+    "docs": "https://www.interactivebrokers.com/en/trading/ai-integrations.php",
+    "endpoint": "https://api.ibkr.com/v1/api/mcp-public",
+    "setup": "Authorize in the provider flow. Start with the account and market reads you need for research. Review any broader permissions before authorizing; an export is available if you prefer not to grant them.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "remote_custom_connector",
+      "requires": [
+        "Active IBKR account",
+        "IBKR-owned sign-in and permissions",
+        "Confirm installed Hermes can use IBKR authorization; no compatibility test"
+      ],
+      "connection_requires_user_approval": true
+    }
+  },
+  {
+    "id": "tastytrade",
+    "name": "tastytrade",
+    "kind": "official_local_mcp",
+    "docs": "https://developer.tastytrade.com/docs/sdks-and-tools/mcp-server/",
+    "setup": "Use vendor instructions and a reviewed version; source is MIT, vendored documentation licensed separately in NOTICE. Start in sandbox and read-only. Other capabilities require separate, explicit user configuration and must follow provider terms. Store credentials outside chat or repository.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "local_stdio",
+      "requires": [
+        "Node.js 22+ and official v1.1.1 source build",
+        "Absolute path to dist/index.js",
+        "Sandbox OAuth client ID, client secret, refresh token from user-owned credential storage"
+      ],
+      "connection_requires_user_approval": true,
+      "example": {
+        "release": "https://github.com/tastytrade/tastytrade-mcp/releases/tag/v1.1.1",
+        "command": "node",
+        "args": [
+          "/absolute/path/to/tastytrade-mcp/dist/index.js"
+        ],
+        "fixed_environment": {
+          "TASTYTRADE_ENV": "sandbox",
+          "TASTYTRADE_READ_ONLY": "1"
+        },
+        "credential_variable_names": [
+          "TASTYTRADE_CLIENT_ID",
+          "TASTYTRADE_CLIENT_SECRET",
+          "TASTYTRADE_REFRESH_TOKEN"
+        ]
+      }
+    }
+  },
+  {
+    "id": "tradovate",
+    "name": "NinjaTrader / Tradovate",
+    "kind": "official_api",
+    "docs": "https://support.ninjatrader.com/s/article/Tradovate-API-Access?language=en_US",
+    "setup": "Verify eligible Tradovate account and vendor approval first. Market data including historical/replay can require a separate CME agreement. Start with statement export.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "vendor_api",
+      "requires": [
+        "Tradovate-created account",
+        "Confirmed API access",
+        "Separate exchange market-data entitlement where needed"
+      ],
+      "connection_requires_user_approval": true
+    }
+  },
+  {
+    "id": "topstepx",
+    "name": "TopstepX / ProjectX",
+    "kind": "official_api",
+    "docs": "https://help.topstep.com/en/articles/11187768-topstepx-api-access",
+    "setup": "Verify API eligibility and plan terms with Topstep; do not subscribe automatically. Read-only journal import is separate from routing orders.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "vendor_api",
+      "requires": [
+        "TopstepX account",
+        "Confirm API subscription and allowed account access"
+      ],
+      "connection_requires_user_approval": true
+    }
+  },
+  {
+    "id": "rithmic",
+    "name": "Rithmic",
+    "kind": "official_api",
+    "docs": "https://www.rithmic.com/apis",
+    "setup": "Confirm broker and Rithmic entitlement, environment, API approval and market-data terms before custom integration.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "vendor_api",
+      "requires": [
+        "Broker-enabled Rithmic API account",
+        "Provider-approved environment and entitlement"
+      ],
+      "connection_requires_user_approval": true
+    }
+  },
+  {
+    "id": "cqg",
+    "name": "CQG",
+    "kind": "official_api",
+    "docs": "https://help.cqg.com/apihelp/Documents/cqgwebapi.htm",
+    "setup": "Confirm broker/CQG access and market-data terms; use vendor simulator for any future integration proof before account use.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "vendor_api",
+      "requires": [
+        "Broker/CQG API access",
+        "Provider-issued environment and data entitlement"
+      ],
+      "connection_requires_user_approval": true
+    }
+  },
+  {
+    "id": "alpaca",
+    "name": "Alpaca",
+    "kind": "official_local_mcp",
+    "docs": "https://docs.alpaca.markets/us/docs/trading-api-mcp",
+    "setup": "Start with paper data; use vendor documented ALPACA_TOOLSETS for research, not execution.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "local_stdio",
+      "requires": [
+        "uv with uvx",
+        "Paper API credentials from secure user-controlled storage",
+        "Use ALPACA_PAPER_TRADE=true and ALPACA_TOOLSETS=account,stock-data,crypto-data,options-data,news"
+      ],
+      "connection_requires_user_approval": true,
+      "example": {
+        "release": "https://github.com/alpacahq/alpaca-mcp-server",
+        "command": "uvx",
+        "args": [
+          "alpaca-mcp-server==2.4.1"
+        ],
+        "fixed_environment": {
+          "ALPACA_PAPER_TRADE": "true",
+          "ALPACA_TOOLSETS": "account,stock-data,crypto-data,options-data,news"
+        },
+        "credential_variable_names": [
+          "ALPACA_API_KEY",
+          "ALPACA_SECRET_KEY"
+        ]
+      }
+    }
+  },
+  {
+    "id": "schwab",
+    "name": "Charles Schwab",
+    "kind": "official_api",
+    "docs": "https://developer.schwab.com/products/trader-api--individual",
+    "setup": "Use Trader API Individual; no official Hermes MCP verified.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "vendor_api",
+      "requires": [
+        "Schwab developer access and approved app",
+        "Registered callback and provider OAuth"
+      ],
+      "connection_requires_user_approval": true
+    }
+  },
+  {
+    "id": "tradestation",
+    "name": "TradeStation",
+    "kind": "official_api",
+    "docs": "https://api.tradestation.com/docs/",
+    "setup": "Use the official Brokerage API. Keep research separate from order access.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "vendor_api",
+      "requires": [
+        "Eligible client and API access",
+        "Vendor-issued OAuth app and appropriate read scopes"
+      ],
+      "connection_requires_user_approval": true
+    }
+  },
+  {
+    "id": "tradier",
+    "name": "Tradier",
+    "kind": "official_api",
+    "docs": "https://docs.tradier.com/brokerage-api/overview/authentication",
+    "setup": "Use Tradier's official brokerage API; start with sandbox or least-privilege research access.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "vendor_api",
+      "requires": [
+        "Tradier account",
+        "Vendor-issued sandbox or production token held outside chat"
+      ],
+      "connection_requires_user_approval": true
+    }
+  },
+  {
+    "id": "etrade",
+    "name": "E*TRADE",
+    "kind": "official_api",
+    "docs": "https://developer.etrade.com/getting-started",
+    "setup": "Official API; use the sandbox before any account integration.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "vendor_api",
+      "requires": [
+        "Developer registration and consumer key",
+        "Provider OAuth authorization"
+      ],
+      "connection_requires_user_approval": true
+    }
+  },
+  {
+    "id": "robinhood",
+    "name": "Robinhood",
+    "kind": "official_remote_mcp",
+    "docs": "https://robinhood.com/us/en/support/articles/agentic-trading-overview/",
+    "setup": "Official Robinhood Trading MCP uses a separate agentic account. No verified Hermes setup or read-only grant in this catalog. Use existing exports for local research.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "vendor_hosted_mcp",
+      "requires": [
+        "Review dedicated account requirements and supported clients in vendor guide",
+        "Do not create or fund an account from this panel"
+      ],
+      "connection_requires_user_approval": true
+    }
+  },
+  {
+    "id": "fidelity",
+    "name": "Fidelity",
+    "kind": "provider_authorization_only",
+    "docs": "https://www.fidelity.com/security/fidelity-access-data-security",
+    "setup": "Fidelity Access authorizes eligible third parties. No direct retail brokerage API or official MCP was verified; use a user-exported file instead.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "authorized_third_party",
+      "requires": [
+        "Provider-supported authorized third party, or a user-controlled export"
+      ],
+      "connection_requires_user_approval": true
+    }
+  },
+  {
+    "id": "coinbase",
+    "name": "Coinbase Advanced",
+    "kind": "official_api",
+    "docs": "https://docs.cdp.coinbase.com/coinbase-app/advanced-trade-apis/overview",
+    "setup": "Official Advanced Trade API; confirm user and regional access, and use view-only permissions for research.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "vendor_api",
+      "requires": [
+        "Coinbase account",
+        "CDP credentials with view-only permissions"
+      ],
+      "connection_requires_user_approval": true
+    }
+  },
+  {
+    "id": "kraken",
+    "name": "Kraken",
+    "kind": "official_api",
+    "docs": "https://docs.kraken.com/exchange/guides/overview",
+    "setup": "Official exchange API; public data and user-authorized account access are separate. Do not treat either as an official Hermes MCP.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "vendor_api",
+      "requires": [
+        "Public market data does not need an account key",
+        "Use provider-granted query-only privileges for private research"
+      ],
+      "connection_requires_user_approval": true
+    }
+  }
+]

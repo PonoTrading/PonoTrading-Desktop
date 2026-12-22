@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -55,6 +55,82 @@ describe('PonoTrading workspace', () => {
       label: 'Trading',
       path: '/pono-trading'
     })
+  })
+
+  it('puts the chart and journal within one click, without promising model or provider access', async () => {
+    vi.stubGlobal('hermesDesktop', undefined)
+    show()
+    const shortcuts = within(screen.getByRole('navigation', { name: 'Trading shortcuts' }))
+    expect(screen.getByRole('link', { name: 'Manage connections' }).getAttribute('href')).toMatch(/tab=connectors$/)
+    expect(screen.getByRole('link', { name: 'Browse agents' }).getAttribute('href')).toMatch(/^\/(profiles|agents)$/)
+    fireEvent.click(shortcuts.getByRole('link', { name: 'Open chart' }))
+    expect(await screen.findByRole('region', { name: 'Chart your own data' })).toBeTruthy()
+    expect(within(screen.getByRole('navigation', { name: 'Price history tools' }))
+      .getByRole('link', { name: 'Chart' }).getAttribute('aria-current')).toBe('page')
+
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Trading sections' }))
+      .getByRole('link', { name: 'Overview' }))
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Trading shortcuts' }))
+      .getByRole('link', { name: 'Open trade journal' }))
+    expect(await screen.findByText('Optional: online FundedFlow and legacy read-only snapshots')).toBeTruthy()
+    expect(within(screen.getByRole('navigation', { name: 'Journal tools' }))
+      .getByRole('link', { name: 'Journal & ledger' }).getAttribute('aria-current')).toBe('page')
+  })
+
+  it('finds setup in Markets without connecting, and uses the native MCP settings link', async () => {
+    vi.stubGlobal('hermesDesktop', undefined)
+    show('?tab=markets')
+    expect(screen.getByRole('heading', { name: 'Broker and market connections' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Open Hermes MCP settings' }).getAttribute('href')).toBe('/settings?tab=mcp')
+    expect(screen.queryByRole('region', { name: 'Trading specialists' })).toBeNull()
+  })
+
+  it('offers five specialist choices in Research and sets up only the selected one', async () => {
+    const install = vi.fn().mockResolvedValue({ ok: true, state: 'created' })
+    vi.stubGlobal('hermesDesktop', { ponoInstallSpecialist: install })
+    show()
+    expect(install).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('link', { name: 'Trading specialist setup' }))
+    expect(screen.getAllByRole('button', { name: /^Set up / })).toHaveLength(5)
+    expect(install).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Set up Quant & Data Analytics' }))
+    expect(await screen.findByText('Created. Find it in Agents.')).toBeTruthy()
+    expect(install.mock.calls).toEqual([['pono-quant']])
+  })
+
+  it('opens the model-free Session Study in Research without reading a file until clicked', async () => {
+    const pick = vi.fn().mockResolvedValue({
+      ok: true, selection: { token: 'price-token', name: 'bars.csv', format: 'csv' }
+    })
+    const run = vi.fn()
+    vi.stubGlobal('hermesDesktop', { ponoSessionStudyPick: pick, ponoSessionStudyRun: run })
+    show()
+    expect(screen.queryByRole('region', { name: 'Historical session study' })).toBeNull()
+    const sections = screen.getByRole('navigation', { name: 'Trading sections' })
+    const research = sections.querySelector('a[href$="tab=research"]')
+    if (!research) throw new Error('Research link missing.')
+    fireEvent.click(research)
+    expect(screen.getByRole('region', { name: 'Historical session study' })).toBeTruthy()
+    expect(pick).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Choose price data' }))
+    expect(await screen.findByText('bars.csv')).toBeTruthy()
+    expect(pick.mock.calls).toEqual([['bars']])
+    expect(run).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps prop accounts in the dedicated local subview and preserves the journal route', async () => {
+    vi.stubGlobal('hermesDesktop', {})
+    show('?tab=journal&view=prop-accounts')
+    expect(screen.getByRole('link', { name: 'Prop accounts' }).getAttribute('aria-current')).toBe('page')
+    expect(screen.getByRole('heading', { name: 'Prop accounts' })).toBeTruthy()
+    expect(screen.queryByText(/online FundedFlow and legacy/)).toBeNull()
+    const views = screen.getByRole('navigation', { name: 'Journal tools' })
+    const journal = views.querySelector('a[href$="tab=journal"]')
+    if (!journal) throw new Error('Journal subview link missing.')
+    fireEvent.click(journal)
+    expect(await screen.findByText(/online FundedFlow and legacy/)).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Prop accounts' })).toBeNull()
   })
 
   it('gets to a clear terminal fallback from the overview without native capabilities', async () => {

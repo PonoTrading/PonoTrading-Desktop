@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   ponoBarsAnalyze: (options: unknown) => ipcRenderer.invoke('hermes:pono-bars:analyze', options),
   ponoBarsCancel: () => ipcRenderer.invoke('hermes:pono-bars:cancel'),
   ponoChartPick: () => ipcRenderer.invoke('hermes:pono-chart:pick'),
+  ponoInstallSpecialist: (id: unknown) => ipcRenderer.invoke('hermes:pono-specialist:install', id),
   ponoChartInspect: (options: unknown) => ipcRenderer.invoke('hermes:pono-chart:inspect', options),
   ponoChartWindow: (options: unknown) => ipcRenderer.invoke('hermes:pono-chart:window', options),
   ponoChartReload: (options: unknown) => ipcRenderer.invoke('hermes:pono-chart:reload', options),
@@ -54,6 +55,15 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     ipcRenderer.on('hermes:pono-chart:invalidated', listener)
     return () => ipcRenderer.removeListener('hermes:pono-chart:invalidated', listener)
   },
+  ponoSessionStudyPick: (role: unknown) => ipcRenderer.invoke('hermes:pono-session-study:pick', role),
+  ponoSessionStudyExample: () => ipcRenderer.invoke('hermes:pono-session-study:example'),
+  ponoSessionStudyRun: (options: unknown) => ipcRenderer.invoke('hermes:pono-session-study:run', options),
+  ponoSessionStudyCancel: () => ipcRenderer.invoke('hermes:pono-session-study:cancel'),
+  onPonoSessionStudyInvalidated: (callback: () => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('hermes:pono-session-study:invalidated', listener)
+    return () => ipcRenderer.removeListener('hermes:pono-session-study:invalidated', listener)
+  },
   ponoLedgerPick: () => ipcRenderer.invoke('hermes:pono-ledger:pick'),
   ponoLedgerExample: (kind: unknown) => ipcRenderer.invoke('hermes:pono-ledger:example', kind),
   ponoLedgerAnalyze: (options: unknown) => ipcRenderer.invoke('hermes:pono-ledger:analyze', options),
@@ -62,6 +72,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   ponoNotebookOpen: () => ipcRenderer.invoke('hermes:pono-notebook:open'),
   ponoStoreScope: () => ipcRenderer.invoke('hermes:pono-store:scope'),
   ponoStoreSelectScope: (mode: unknown) => ipcRenderer.invoke('hermes:pono-store:select-scope', mode),
+  ponoPropAccounts: (options: unknown) => ipcRenderer.invoke('hermes:pono-store:prop', options),
   ponoStoreList: (options: unknown) => ipcRenderer.invoke('hermes:pono-store:list', options),
   ponoStoreCreate: (options: unknown) => ipcRenderer.invoke('hermes:pono-store:create', options),
   ponoStoreUpdate: (options: unknown) => ipcRenderer.invoke('hermes:pono-store:update', options),

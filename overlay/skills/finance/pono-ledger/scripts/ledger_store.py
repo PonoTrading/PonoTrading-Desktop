@@ -308,6 +308,12 @@ def file_identity(st):
     return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
+def same_open_csv(path_identity, fd_identity):
+    # Windows path.stat and fstat do not consistently expose the same ctime source.
+    # This exception is only for comparing unlike snapshots, not within each kind.
+    return path_identity[:4] == fd_identity[:4] if os.name == 'nt' else path_identity == fd_identity
+
+
 def csv_rows(path, kind):
     if path.suffix.lower() != '.csv' or not path.is_file():
         raise ValueError('Choose a regular .csv file of at most 64 MiB')
@@ -315,7 +321,8 @@ def csv_rows(path, kind):
     if expected[2] > MAX_CSV:
         raise ValueError('Choose a regular .csv file of at most 64 MiB')
     with path.open(encoding='utf-8-sig', newline='') as input_:
-        if file_identity(os.fstat(input_.fileno())) != expected:
+        opened = file_identity(os.fstat(input_.fileno()))
+        if not same_open_csv(expected, opened):
             raise ValueError('CSV changed before reading; retry with a stable local file')
         reader = csv.reader(input_, strict=True)
         keys = [k.strip().lower() for k in next(reader, ())]
@@ -357,7 +364,7 @@ def csv_rows(path, kind):
             except ValueError as err:
                 raise ValueError(f'CSV row {reader.line_num}: {err}') from err
             yield body, local_id, external, original
-        if file_identity(os.fstat(input_.fileno())) != expected or file_identity(path.stat()) != expected:
+        if file_identity(os.fstat(input_.fileno())) != opened or file_identity(path.stat()) != expected:
             raise ValueError('CSV changed while reading; no rows imported')
         if count == 0 and not native:
             raise ValueError('CSV has no records')

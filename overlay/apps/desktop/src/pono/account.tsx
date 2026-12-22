@@ -75,7 +75,7 @@ export function PonoAccount({ children }: { children: ReactNode }) {
           <svg viewBox="0 0 24 24" width="19" fill="currentColor" aria-hidden="true"><path d="M20.3 4.6a19 19 0 0 0-4.7-1.5l-.6 1.2a17 17 0 0 0-6 0l-.6-1.2a19 19 0 0 0-4.7 1.5C.7 9.1-.2 13.4.2 17.7a19 19 0 0 0 5.8 3l1.2-2a12 12 0 0 1-1.8-.9l.5-.4a14 14 0 0 0 12.2 0l.5.4a12 12 0 0 1-1.8.9l1.2 2a19 19 0 0 0 5.8-3c.5-5-1-9.4-3.5-13.1ZM8 15.3a2 2.4 0 1 1 0-4.8 2 2.4 0 1 1 0 4.8Zm8 0a2 2.4 0 1 1 0-4.8 2 2.4 0 1 1 0 4.8Z"/></svg>
           {busy === 'discord' ? 'Waiting for Discord…' : 'Continue with Discord'}
         </button>
-        {busy === 'discord' && <button onClick={() => void auth('cancel')}>Cancel</button>}
+        {busy === 'discord' && <button onClick={() => void auth?.('cancel')}>Cancel</button>}
       </> : null}
       {required && secondary && !result.email && <p>Sign in from the main PonoTrading window.</p>}
       {required && !secondary && (!auth || (!configured && !result.email)) && <p>Discord sign-in is unavailable in this build.</p>}

@@ -53,6 +53,20 @@
 .pono-workbench-hero {
   margin-bottom: 1.25rem;
 }
+.pono-workbench .pono-workbench-hero-compact {
+  margin-bottom: 0.65rem;
+}
+.pono-workbench .pono-workbench-hero-compact h1 {
+  font-size: clamp(1.65rem, 3vw, 2.5rem);
+  margin-block: 0.2rem 0.4rem;
+}
+.pono-workbench-utility {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: 1rem;
+}
 .pono-workbench-sections {
   display: flex;
   flex-wrap: wrap;
@@ -356,3 +370,23 @@
 .pono-chart-down { color: #ec827b; }
 .pono-chart-partial { color: #dcac65; }
 .pono-chart-crosshair { stroke: var(--pw-muted); stroke-dasharray: 4 4; pointer-events: none; }
+
+.pono-journal-tabs { margin-bottom: 0.9rem; }
+.pono-journal-tabs [aria-current='page'] { border-color: var(--pw-accent); }
+.pono-workbench-card[aria-label='Trading specialists'] > ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.65rem;
+  list-style: none;
+  padding: 0;
+}
+.pono-workbench-card[aria-label='Trading specialists'] > ul > li {
+  min-width: 0;
+  border: 1px solid var(--pw-rule);
+  border-radius: 0.6rem;
+  padding: 0.7rem;
+}
+.pono-workbench-card[aria-label='Trading specialists'] > ul [role='status'] {
+  display: block;
+  margin-top: 0.35rem;
+}

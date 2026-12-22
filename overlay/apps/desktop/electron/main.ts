@@ -1,3 +1,4 @@
+import { installPonoSpecialist, isSpecialistId } from './pono-specialists-bridge'
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 
 import { createGlobalRemoteSessionRoute, probeRemoteAuthMode } from './global-remote-session-route'
@@ -447,6 +448,7 @@ import { registerPonoChartIpc } from './pono-chart-bridge'
 import { createFundedFlowReader } from './pono-fundedflow'
 import { registerPonoFundedFlowIpc } from './pono-fundedflow-bridge'
 import { registerPonoResearchIpc } from './pono-research-bridge'
+import { registerPonoSessionStudyIpc } from './pono-session-study-bridge'
 import { registerPonoStoreIpc } from './pono-store-bridge'
 import { getPonoAccountScope, onPonoAccountScopeChanged } from './pono-auth'
 import { ponoOfficialDistribution } from './pono-distribution'
@@ -15679,7 +15681,7 @@ async function resolvePonoLocalPython() {
   return python ? { python } : null
 }
 
-async function selectPonoLocalPath(event: IpcMainInvokeEvent, kind: 'bars' | 'chart' | 'ledger' | 'notebook') {
+async function selectPonoLocalPath(event: IpcMainInvokeEvent, kind: 'bars' | 'chart' | 'ledger' | 'notebook' | 'schedule') {
   const senderWindow = BrowserWindow.fromWebContents(event.sender)
   if (!senderWindow || senderWindow.isDestroyed()) return null
   const result = await dialog.showOpenDialog(senderWindow, kind === 'notebook' ? {
@@ -15687,13 +15689,14 @@ async function selectPonoLocalPath(event: IpcMainInvokeEvent, kind: 'bars' | 'ch
     properties: ['openDirectory']
   } : {
     title: kind === 'bars' ? 'Choose market bars' : kind === 'chart'
-      ? 'Choose normalized historical chart data' : 'Choose a journal or expenses CSV',
+      ? 'Choose normalized historical chart data' : kind === 'schedule'
+        ? 'Choose a session schedule CSV' : 'Choose a journal or expenses CSV',
     properties: ['openFile'],
     filters: kind === 'bars'
       ? [{ name: 'Market data (.csv, .parquet, .txt)', extensions: ['csv', 'parquet', 'txt'] }]
       : kind === 'chart'
         ? [{ name: 'Normalized chart data (.csv, .parquet)', extensions: ['csv', 'parquet'] }]
-        : [{ name: 'Journal or expense data (.csv)', extensions: ['csv'] }]
+        : [{ name: kind === 'schedule' ? 'Session schedule (.csv)' : 'Journal or expense data (.csv)', extensions: ['csv'] }]
   })
   return result.canceled ? null : result.filePaths[0] || null
 }
@@ -15704,6 +15707,35 @@ function ponoAuthorizedRendererUrl() {
 clearPonoFundedFlowWindow = registerPonoFundedFlowIpc(ipcMain, {
   isTrusted: event => mainDocumentAllowed(event, ponoAuthorizedRendererUrl),
   createReader: createFundedFlowReader
+})
+let ponoSpecialistInstall = false
+ipcMain.handle('hermes:pono-specialist:install', async (event, id: unknown) => {
+  const trusted = () => event.sender === mainWindow?.webContents &&
+    mainDocumentAllowed(event, ponoAuthorizedRendererUrl)
+  if (!trusted() || !isSpecialistId(id)) return { ok: false, state: 'unavailable' }
+  if (ponoSpecialistInstall) return { ok: false, state: 'busy' }
+  ponoSpecialistInstall = true
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  event.sender.once('destroyed', cancel)
+  try {
+    const payload = IS_PACKAGED ? await runnableBundledPayload(rememberLog) : null
+    const root = payload?.repoDir ?? (!IS_PACKAGED ? SOURCE_REPO_ROOT : ACTIVE_HERMES_ROOT)
+    const python = payload?.storePython ?? await findPythonForRoot(root)
+    if (!python || !trusted() || controller.signal.aborted || !isHermesSourceRoot(root)) {
+      return { ok: false, state: 'unavailable' }
+    }
+    const script = path.join(IS_PACKAGED ? process.resourcesPath : SOURCE_REPO_ROOT, 'pono_specialists.py')
+    const result = await installPonoSpecialist(
+      { python, root, script, home: HERMES_HOME, sitePackages: payload?.sitePackages }, id, controller.signal
+    )
+    return trusted() ? result : { ok: false, state: 'unavailable' }
+  } catch {
+    return { ok: false, state: 'unavailable' }
+  } finally {
+    if (!event.sender.isDestroyed()) event.sender.removeListener('destroyed', cancel)
+    ponoSpecialistInstall = false
+  }
 })
 registerPonoBarsIpc(ipcMain, {
   expectedUrl: ponoAuthorizedRendererUrl,
@@ -15718,6 +15750,13 @@ const invalidatePonoChart = registerPonoChartIpc(ipcMain, {
   pick: event => selectPonoLocalPath(event, 'chart'),
   runtime: resolvePonoLocalPython,
   onProgress: (owner, state) => { if (!owner.isDestroyed()) owner.send('hermes:pono-chart:progress', state) }
+})
+const invalidatePonoSessionStudy = registerPonoSessionStudyIpc(ipcMain, {
+  expectedUrl: ponoAuthorizedRendererUrl,
+  isWindowTrusted: event => event.sender === mainWindow?.webContents,
+  skillDir: () => ponoSkillDir('pono-bars'),
+  pick: (event, role) => selectPonoLocalPath(event, role === 'bars' ? 'chart' : 'schedule'),
+  runtime: resolvePonoLocalPython
 })
 registerPonoResearchIpc(ipcMain, {
   expectedUrl: ponoAuthorizedRendererUrl,
@@ -15739,6 +15778,7 @@ const invalidatePonoStore = registerPonoStoreIpc(ipcMain, {
   getProfile: () => ({ profile: primaryProfileKey() ?? 'default', profileGeneration: ponoStoreProfileGeneration }),
   notifySelectionChange: owner => { if (!owner.isDestroyed()) owner.send('hermes:pono-store:scope-changed') },
   script: () => path.join(ponoSkillDir('pono-ledger'), 'scripts', 'ledger_store.py'),
+  propScript: () => path.join(ponoSkillDir('pono-ledger'), 'scripts', 'prop_accounts.py'),
   dataRoot: () => path.join(app.getPath('userData'), 'fundedflow-local'),
   runtime: resolvePonoLocalPython,
   importPick: event => selectPonoLocalPath(event, 'ledger'),
@@ -15757,9 +15797,11 @@ const invalidatePonoStore = registerPonoStoreIpc(ipcMain, {
 function ponoStoreScopeChanged(cause: 'account' | 'profile') {
   invalidatePonoStore(cause)
   invalidatePonoChart()
+  invalidatePonoSessionStudy()
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('hermes:pono-store:scope-changed')
     mainWindow.webContents.send('hermes:pono-chart:invalidated')
+    mainWindow.webContents.send('hermes:pono-session-study:invalidated')
   }
 }
 refreshPonoStoreProfile = () => {
@@ -17646,7 +17688,7 @@ ipcMain.handle('pono:account', async (event, action) => {
   if (!mainDocumentAllowed(event, ponoLocalRendererUrl) || (action !== 'status' && event.sender !== mainWindow?.webContents))
     return { error: 'Use the main PonoTrading window to sign in.' }
   const result = await ponoAuth(action)
-  if (action === 'discord' && result.email && mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents) {
+  if (action === 'discord' && 'email' in result && result.email && mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents) {
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.show()
     mainWindow.focus()

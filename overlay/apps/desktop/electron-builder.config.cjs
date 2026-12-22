@@ -146,6 +146,7 @@ module.exports = {
     ? { afterSign: 'scripts/notarize.mjs', artifactBuildCompleted: 'scripts/notarize-dmg.mjs' }
     : {}),
   extraResources: [
+    { from: '../../pono_specialists.py', to: 'pono_specialists.py' },
     {
       from: '../../skills/finance/pono-bars',
       to: 'pono-bars',

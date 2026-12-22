@@ -6,7 +6,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'overlay/skills/finance/pono-ledger/scripts/ledger_store.py'
 TRADE = dict(timestamp='2026-12-22T09:30:00-05:00', symbol='MNQH27', side='long',
@@ -138,6 +140,18 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(self.payload(self.imp(export, kind=kind, account='fresh-profile'))['duplicates'], 1)
             self.assertEqual(self.payload(self.run_cli('list', kind=kind))['total'], 1)
 
+    def test_only_cross_kind_windows_ctime_can_differ(self):
+        mod = runpy.run_path(str(SCRIPT))
+        before, opened = (1, 2, 3, 4, 5), (1, 2, 3, 4, 9)
+        with patch.object(mod['os'], 'name', 'nt'):
+            self.assertTrue(mod['same_open_csv'](before, opened))
+            for field in range(4):
+                changed = list(opened)
+                changed[field] += 1
+                self.assertFalse(mod['same_open_csv'](before, tuple(changed)))
+        with patch.object(mod['os'], 'name', 'posix'):
+            self.assertFalse(mod['same_open_csv'](before, opened))
+
     def test_csv_change_during_stream_is_rejected(self):
         mod = runpy.run_path(str(SCRIPT))
         path = self.put_csv(COLUMNS + ROW + 'a\n' + ROW + 'b\n')
@@ -158,10 +172,10 @@ class StoreTest(unittest.TestCase):
         self.reject(self.run_cli('list', account='../bad'), 'account ID')
         self.payload(self.run_cli('create', data=TRADE))
         path = next(self.data.glob('*.sqlite3'))
-        with sqlite3.connect(path) as conn:
+        with closing(sqlite3.connect(path)) as conn:
             conn.execute('PRAGMA user_version=99')
         self.reject(self.run_cli('list'), 'Unsupported ledger schema')
-        with sqlite3.connect(path) as conn:
+        with closing(sqlite3.connect(path)) as conn:
             self.assertEqual(conn.execute('PRAGMA user_version').fetchone()[0], 99)
             self.assertEqual(conn.execute('SELECT count(*) FROM entries').fetchone()[0], 1)
 
