@@ -37,7 +37,7 @@ Install Python 3.11+, uv, Node 26.12.1 and pnpm 12.15.0. Run `python prepare.py`
 
 Use a short checkout path on Windows. Native dependencies may need C++ build tools, macOS command line tools or Linux GTK, NSS, ALSA and X11 development packages. See [platform checks](docs/platforms.md).
 
-Choose **Continue locally**. An unconfigured source build does not offer Pono sign-in; forks or developers supply their own validated Discord OAuth project. Official downloads are intended to use Pono's Discord sign-in configuration only. No private credential is placed in this repository. Use a clean test workspace. The selected model can use enabled Hermes tools and user-configured connections according to the user's permissions, if the model supports tool calls. Local calculations and record keeping work without a model.
+For a default **developer/source build**, choose **Continue locally**, or configure your own validated Discord OAuth project. The official PonoTrading download requires Pono Discord sign-in for entry; the user’s data and calculations still stay local. See [official versus developer distribution](docs/desktop-discord.md#official-downloads-versus-source-builds). No private credential is placed in this repository. Use a clean test workspace. The selected model can use enabled Hermes tools and user-configured connections according to the user's permissions, if the model supports tool calls. Local calculations and record keeping work without a model.
 
 ## Build with us
 

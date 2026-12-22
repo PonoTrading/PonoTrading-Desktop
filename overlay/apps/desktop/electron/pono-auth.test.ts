@@ -33,7 +33,7 @@ async function configured(origin = project) {
 function mockDiscord() {
   openExternal.mockImplementation(async () => { await browserGet(callback + '?code=mock-discord') })
 }
-afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); openExternal.mockReset() })
+afterEach(() => { vi.doUnmock('./pono-distribution'); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); openExternal.mockReset() })
 
 describe('Pono desktop Discord account', () => {
   it('accepts only publishable configuration and the matching legacy anon role', () => {
@@ -199,5 +199,50 @@ describe('Pono desktop Discord account', () => {
     unsubscribe()
     await auth('offline')
     expect(notify).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('official distribution', () => {
+  async function official(configured: boolean) {
+    vi.resetModules()
+    vi.doMock('./pono-distribution', () => ({
+      ponoOfficialDistribution: true,
+      officialPonoProject: configured ? project : '',
+      officialPonoPublishableKey: configured ? key : ''
+    }))
+    vi.stubEnv('PONO_SUPABASE_URL', 'https://other.supabase.co')
+    vi.stubEnv('PONO_SUPABASE_PUBLISHABLE_KEY', key)
+    return await import('./pono-auth')
+  }
+
+  it('fails closed with broken build config even if a developer project is in the environment', async () => {
+    const { ponoAuth, getPonoAccountScope } = await official(false)
+    expect(await ponoAuth('status')).toEqual({ required: true, configured: false })
+    expect(await ponoAuth('discord')).toHaveProperty('error')
+    expect(await ponoAuth('offline')).toHaveProperty('error')
+    expect(getPonoAccountScope()).toBeNull()
+    expect(openExternal).not.toHaveBeenCalled()
+  })
+
+  it('opens only after official Discord exchange and locks again on sign-out or expiry', async () => {
+    const { ponoAuth, getPonoAccountScope } = await official(true)
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    mockDiscord()
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      expect(new URL(url).origin).toBe(project)
+      return url.includes('/logout') ? new Response(null, { status: 204 }) : session(uuid, 'demo@example.invalid', 1)
+    }))
+    expect(await ponoAuth('status')).toEqual({ required: true, configured: true })
+    expect(getPonoAccountScope()).toBeNull()
+    expect(await ponoAuth('offline')).toHaveProperty('error')
+    expect(await ponoAuth('discord')).toEqual({ email: 'demo@example.invalid' })
+    expect(await ponoAuth('offline')).toHaveProperty('error')
+    expect(getPonoAccountScope()?.signedIn).toBe(true)
+    await ponoAuth('logout')
+    expect(getPonoAccountScope()).toBeNull()
+    await ponoAuth('discord')
+    now.mockReturnValue(2000)
+    expect(getPonoAccountScope()).toBeNull()
+    expect(await ponoAuth('status')).toEqual({ required: true, configured: true })
   })
 })

@@ -2,7 +2,7 @@
 
 Start with a [roadmap task](ROADMAP.md), report a reproducible problem in Issues or propose a design in Discussions. Include one concrete trading question and an expected result. Use respectful, specific feedback and follow our [community rules](CODE_OF_CONDUCT.md).
 
-Fork the repository, branch from main and open a small pull request. Include the problem, a synthetic example, test output, platforms tested and any limitations. Disclose new dependencies, external requests, license terms and costs. Contribute only code and assets you can license under the project's terms. Maintainers review and merge changes.
+Fork the repository, branch from main and open a small pull request. Include the problem, a synthetic example, test output, platforms tested and any limitations. Disclose new dependencies, external requests, license terms and costs. Contribute only code and assets you can license under the project's terms. Maintainers review and merge changes. We welcome contributors who improve the shared application, especially cross-platform bugs, security reviews, reproducible analytics, accessibility, and new features. The default developer assembly works locally without Pono credentials so contributors can build and test a change. Only the official distribution requires Pono Discord sign-in; verify that behavior with synthetic account fixtures rather than attempting to publish an official binary or copying its credentials.
 
 ## Where to work
 

@@ -1,6 +1,11 @@
 """Assemble a clean, editable PonoTrading development tree from verified upstream source."""
 import argparse
+import base64
+import binascii
 import hashlib
+import json
+import os
+import re
 from pathlib import Path
 import shutil
 import tarfile
@@ -57,7 +62,24 @@ def configure_gateway_presentation(output):
         target.write_bytes(data)
 
 
-def assemble(archive, output):
+def official_public_config(env):
+    project = env.get('PONO_OFFICIAL_PUBLIC_PROJECT_URL', '').strip()
+    key = env.get('PONO_OFFICIAL_PUBLIC_PUBLISHABLE_KEY', '').strip()
+    host = re.fullmatch(r'https://([a-z0-9-]+)[.]supabase[.]co', project)
+    if host and re.fullmatch(r'sb_publishable_[A-Za-z0-9_-]+', key):
+        return project, key
+    if host and re.fullmatch(r'[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+', key):
+        try:
+            claims_part = key.split('.')[1]
+            claims = json.loads(base64.b64decode(claims_part + '=' * (-len(claims_part) % 4), altchars=b'-_', validate=True))
+            if isinstance(claims, dict) and claims.get('role') == 'anon' and claims.get('ref') == host.group(1):
+                return project, key
+        except (binascii.Error, ValueError):
+            pass
+    raise SystemExit('Official builds require a valid project URL and a publishable or matching legacy anonymous client key.')
+
+
+def assemble(archive, output, official_config=None):
     if output.exists():
         raise SystemExit('Choose a new --output directory to preserve local changes.')
     with archive.open('rb') as stream:
@@ -80,6 +102,12 @@ def assemble(archive, output):
                     shutil.copyfileobj(src, dst)
                 dest.chmod(0o755 if item.mode & 0o111 else 0o644)
     shutil.copytree(ROOT/'overlay', output, dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
+    if official_config is not None:
+        project, key = official_config
+        (output / 'apps/desktop/electron/pono-distribution.ts').write_text(
+            'export const ponoOfficialDistribution = true as boolean\n'
+            f'export const officialPonoProject = {json.dumps(project)}\n'
+            f'export const officialPonoPublishableKey = {json.dumps(key)}\n', encoding='utf-8')
     configure_renderer_sources(output)
     configure_gateway_presentation(output)
     print('Development tree ready at', output)
@@ -89,9 +117,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--archive', type=Path)
     parser.add_argument('--output', type=Path, default=ROOT/'build'/'desktop')
+    parser.add_argument('--official', action='store_true', help='Require official PonoTrading Discord sign-in')
     args = parser.parse_args()
+    official_config = official_public_config(os.environ) if args.official else None
     source = args.archive or ROOT/'build'/'v1.0.0.tar.gz'
     if not args.archive and not source.exists():
         source.parent.mkdir(exist_ok=True)
         urllib.request.urlretrieve(URL, source)
-    assemble(source, args.output)
+    assemble(source, args.output, official_config)

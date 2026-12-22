@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer'
+import { officialPonoProject, officialPonoPublishableKey, ponoOfficialDistribution } from './pono-distribution'
 
 // Unconfigured clones are local-only. A public client may never use an elevated key.
 export function readPonoPublic(env: NodeJS.ProcessEnv) {
@@ -16,4 +17,7 @@ export function readPonoPublic(env: NodeJS.ProcessEnv) {
   return { project: '', anon: '' }
 }
 
-export const { project, anon } = readPonoPublic(process.env)
+export const { project, anon } = readPonoPublic(ponoOfficialDistribution ? {
+  PONO_SUPABASE_URL: officialPonoProject,
+  PONO_SUPABASE_PUBLISHABLE_KEY: officialPonoPublishableKey
+} : process.env)

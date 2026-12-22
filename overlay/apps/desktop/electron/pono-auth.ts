@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { shell } from 'electron'
 import { anon, project } from './pono-public'
+import { ponoOfficialDistribution } from './pono-distribution'
 
 const configured = Boolean(project && anon)
 
@@ -56,7 +57,7 @@ export function onPonoAccountScopeChanged(listener: () => void): () => void {
 // Main-process only. Scope keys are namespacing, not authorization tokens.
 export function getPonoAccountScope(): PonoAccountScope | null {
   const session = activeAccount()
-  if (expired) return null // Never silently switch an expired account to offline storage.
+  if (expired || (ponoOfficialDistribution && !session)) return null // Never silently switch an expired account to offline storage.
   if (!session) return Object.freeze({ key: 'local-offline', generation, signedIn: false })
   const key = 'member-' + createHash('sha256').update(JSON.stringify([session.projectOrigin, session.id])).digest('hex')
   return Object.freeze({ key, generation, signedIn: true })
@@ -140,8 +141,10 @@ export async function ponoAuth(action: unknown) {
   if (action === 'cancel') { cancel?.(); return {} }
   if (action === 'status') {
     const session = activeAccount()
-    return session ? { email: session.email, configured } : { configured }
+    const status = { configured, ...(ponoOfficialDistribution ? { required: true } : {}) }
+    return session ? { ...status, email: session.email } : status
   }
+  if (action === 'offline' && ponoOfficialDistribution) return { error: 'Sign in with Discord to open PonoTrading Desktop.' }
   if (busy) return { error: 'Sign-in is already in progress.' }
   busy = true
   try {

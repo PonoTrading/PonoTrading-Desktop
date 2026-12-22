@@ -449,6 +449,7 @@ import { registerPonoFundedFlowIpc } from './pono-fundedflow-bridge'
 import { registerPonoResearchIpc } from './pono-research-bridge'
 import { registerPonoStoreIpc } from './pono-store-bridge'
 import { getPonoAccountScope, onPonoAccountScopeChanged } from './pono-auth'
+import { ponoOfficialDistribution } from './pono-distribution'
 import { resolvePortalBaseUrl } from './portal-session'
 import { readPreUpdateBackupEnabled } from './pre-update-backup-config'
 import { registerPreparedSubmissions } from './prepared-submissions'
@@ -15697,18 +15698,21 @@ async function selectPonoLocalPath(event: IpcMainInvokeEvent, kind: 'bars' | 'ch
   return result.canceled ? null : result.filePaths[0] || null
 }
 
+function ponoAuthorizedRendererUrl() {
+  return !ponoOfficialDistribution || getPonoAccountScope()?.signedIn ? ponoLocalRendererUrl() : ''
+}
 clearPonoFundedFlowWindow = registerPonoFundedFlowIpc(ipcMain, {
-  isTrusted: event => mainDocumentAllowed(event, ponoLocalRendererUrl),
+  isTrusted: event => mainDocumentAllowed(event, ponoAuthorizedRendererUrl),
   createReader: createFundedFlowReader
 })
 registerPonoBarsIpc(ipcMain, {
-  expectedUrl: ponoLocalRendererUrl,
+  expectedUrl: ponoAuthorizedRendererUrl,
   skillDir: () => ponoSkillDir('pono-bars'),
   pick: event => selectPonoLocalPath(event, 'bars'),
   runtime: resolvePonoLocalPython
 })
 const invalidatePonoChart = registerPonoChartIpc(ipcMain, {
-  expectedUrl: ponoLocalRendererUrl,
+  expectedUrl: ponoAuthorizedRendererUrl,
   isWindowTrusted: event => event.sender === mainWindow?.webContents,
   skillDir: () => ponoSkillDir('pono-bars'),
   pick: event => selectPonoLocalPath(event, 'chart'),
@@ -15716,7 +15720,7 @@ const invalidatePonoChart = registerPonoChartIpc(ipcMain, {
   onProgress: (owner, state) => { if (!owner.isDestroyed()) owner.send('hermes:pono-chart:progress', state) }
 })
 registerPonoResearchIpc(ipcMain, {
-  expectedUrl: ponoLocalRendererUrl,
+  expectedUrl: ponoAuthorizedRendererUrl,
   ledgerDir: () => ponoSkillDir('pono-ledger'),
   notebookDir: () => ponoSkillDir('pono-notebooks'),
   pick: (event, directory) => selectPonoLocalPath(event, directory ? 'notebook' : 'ledger'),
@@ -15729,7 +15733,7 @@ registerPonoResearchIpc(ipcMain, {
 let ponoStoreProfile = primaryProfileKey() ?? 'default'
 let ponoStoreProfileGeneration = 0
 const invalidatePonoStore = registerPonoStoreIpc(ipcMain, {
-  expectedUrl: ponoLocalRendererUrl,
+  expectedUrl: ponoAuthorizedRendererUrl,
   isWindowTrusted: event => event.sender === mainWindow?.webContents,
   getIdentity: getPonoAccountScope,
   getProfile: () => ({ profile: primaryProfileKey() ?? 'default', profileGeneration: ponoStoreProfileGeneration }),
@@ -15765,7 +15769,12 @@ refreshPonoStoreProfile = () => {
   ponoStoreProfileGeneration++
   ponoStoreScopeChanged('profile')
 }
-onPonoAccountScopeChanged(() => ponoStoreScopeChanged('account'))
+onPonoAccountScopeChanged(() => {
+  ponoStoreScopeChanged('account')
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('pono:account:changed')
+  }
+})
 
 // Clipboard text read/write for the renderer (clipboard-ipc.ts).
 registerClipboardTextIpc(ipcMain, clipboard)
@@ -17634,7 +17643,7 @@ app.on('window-all-closed', () => {
 
 import { ponoAuth } from './pono-auth'
 ipcMain.handle('pono:account', async (event, action) => {
-  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame)
+  if (!mainDocumentAllowed(event, ponoLocalRendererUrl) || (action !== 'status' && event.sender !== mainWindow?.webContents))
     return { error: 'Use the main PonoTrading window to sign in.' }
   const result = await ponoAuth(action)
   if (action === 'discord' && result.email && mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents) {

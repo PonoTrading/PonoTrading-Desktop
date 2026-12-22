@@ -890,3 +890,9 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
 
 contextBridge.exposeInMainWorld('ponoAccount', (action: string) =>
   ipcRenderer.invoke('pono:account', action))
+
+contextBridge.exposeInMainWorld('onPonoAccountChanged', (callback: () => void) => {
+  const listener = () => callback()
+  ipcRenderer.on('pono:account:changed', listener)
+  return () => ipcRenderer.removeListener('pono:account:changed', listener)
+})
