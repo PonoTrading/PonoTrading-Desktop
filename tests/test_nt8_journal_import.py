@@ -1,10 +1,13 @@
 import csv
+import hashlib
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+from types import SimpleNamespace
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'overlay/skills/finance/pono-ledger/scripts/ledger_store.py'
 HEADER = ('Trade number', 'Instrument', 'Account', 'Market pos.', 'Qty', 'Entry price', 'Exit price',
@@ -37,6 +40,39 @@ class NT8Import(unittest.TestCase):
         result = subprocess.run([sys.executable, str(SCRIPT), *scope, *args], text=True, capture_output=True)
         self.assertEqual(result.returncode, want, result.stderr)
         return result.stderr if want else json.loads(result.stdout)
+
+    def test_cross_kind_windows_ctime_and_same_kind_mutations(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        self.addCleanup(sys.path.pop, 0)
+        import ledger_store as store
+        p = self.put([BASE + ('id-only',)])
+        original = hashlib.sha256(p.read_bytes()).hexdigest()
+        path_identity = (1, 7, p.stat().st_size, 11, 20)
+        fd_identity = (1, 7, p.stat().st_size, 11, 11)
+        # path, raw fd/path, after-hash fd/path, decoded fd/path,
+        # after-decode fd/path. Unlike ctime values are normal on Windows.
+        snapshots = [path_identity, fd_identity, path_identity,
+                     fd_identity, path_identity, fd_identity, path_identity,
+                     fd_identity, path_identity]
+        with patch.object(store, 'os', SimpleNamespace(name='nt', fstat=store.os.fstat)), patch.object(store, 'file_identity', side_effect=snapshots):
+            rows = list(store.nt8_rows(p, OPTIONS))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][-1]['sha256'], original)
+        # Ctime-only changes in same-kind snapshots must still fail at every
+        # hashing/decoding guard, as must a device/inode/size/mtime change.
+        for index in (2, 3, 4, 5, 6, 7, 8):
+            for field in (0, 1, 2, 3, 4):
+                with self.subTest(snapshot=index, field=field):
+                    changed = snapshots.copy()
+                    value = list(changed[index])
+                    value[field] += 1
+                    changed[index] = tuple(value)
+                    with patch.object(store, 'os', SimpleNamespace(name='nt', fstat=store.os.fstat)), patch.object(store, 'file_identity', side_effect=changed):
+                        with self.assertRaisesRegex(ValueError, 'CSV changed'):
+                            list(store.nt8_rows(p, OPTIONS))
+        with patch.object(store, 'os', SimpleNamespace(name='posix', fstat=store.os.fstat)), patch.object(store, 'file_identity', side_effect=snapshots):
+            with self.assertRaisesRegex(ValueError, 'CSV changed'):
+                list(store.nt8_rows(p, OPTIONS))
 
     def test_native_exact_ledger_and_stable_duplicates(self):
         p = self.put([BASE + ('close-part-1',), BASE + ('close-part-2',)])

@@ -90,14 +90,15 @@ export const connectorSetupData = [
     "name": "NinjaTrader / Tradovate",
     "kind": "official_api",
     "docs": "https://support.ninjatrader.com/s/article/Tradovate-API-Access?language=en_US",
-    "setup": "Verify eligible Tradovate account and vendor approval first. Market data including historical/replay can require a separate CME agreement. Start with statement export.",
+    "setup": "Verify eligible Tradovate account and vendor approval first. Market data including historical/replay can require a separate CME agreement. Optional Pono stdio adapter reads positions for one configured account; start with demo. Statement export remains available.",
     "state": "setup_guide_only",
     "wizard": {
       "kind": "vendor_api",
       "requires": [
         "Tradovate-created account",
         "Confirmed API access",
-        "Separate exchange market-data entitlement where needed"
+        "Separate exchange market-data entitlement where needed",
+        "See the pono-connectors skill for optional local Tradovate MCP setup; a provider-issued token and numeric account ID are required"
       ],
       "connection_requires_user_approval": true
     }
@@ -219,13 +220,13 @@ export const connectorSetupData = [
     "name": "Tradier",
     "kind": "official_api",
     "docs": "https://docs.tradier.com/brokerage-api/overview/authentication",
-    "setup": "Use Tradier's official brokerage API; start with sandbox or least-privilege research access.",
+    "setup": "Optional Pono local MCP reads quote snapshots from Tradier's official API. Start with sandbox. Tradier did not publish this adapter.",
     "state": "setup_guide_only",
     "wizard": {
       "kind": "vendor_api",
       "requires": [
-        "Tradier account",
-        "Vendor-issued sandbox or production token held outside chat"
+        "Tradier account and provider-issued token kept out of chat and config values",
+        "See the pono-connectors skill for the local Tradier Python MCP install and native stdio setup"
       ],
       "connection_requires_user_approval": true
     }
@@ -312,7 +313,7 @@ export const connectorSetupData = [
 ] as const
 
 export function connectorSetupPreset(id: string | null) {
-  if (id !== 'tradingview' && id !== 'webull' && id !== 'alpaca' && id !== 'tastytrade') return null
+  if (id !== 'tradingview' && id !== 'webull' && id !== 'alpaca' && id !== 'tastytrade' && id !== 'tradier' && id !== 'tradovate') return null
   return connectorSetupData.find(provider => provider.id === id) ?? null
 }
 
@@ -326,6 +327,14 @@ export function connectorSetupDraft(id: string | null) {
   if ('endpoint' in provider) {
     return { name: `pono-${provider.id}`, url: provider.endpoint, transport: 'http', auth: 'oauth' } as const
   }
+  if (provider.id === 'tradier' || provider.id === 'tradovate') {
+    const tradier = provider.id === 'tradier'
+    return {
+      name: `pono-${provider.id}`, transport: 'stdio' as const, command: '',
+      args: [{ id: -1, value: '' }],
+      env: [{ id: -1, key: tradier ? 'PONO_TRADIER_ENV' : 'PONO_TRADOVATE_ENV', value: tradier ? 'sandbox' : 'demo' }]
+    }
+  }
   if (provider.id !== 'alpaca' && provider.id !== 'tastytrade') return undefined
   const example = provider.wizard.example
   return {
@@ -335,11 +344,27 @@ export function connectorSetupDraft(id: string | null) {
   } as const
 }
 
-/** Tastytrade needs a user-selected local build, rather than running Node with no script. */
-export function tastytradeLocalEntryReady(path: string) {
-  const segments = path.trim().replaceAll('\\', '/').split('/')
-  const normalized = segments.join('/')
+function localPath(path: string) {
+  const normalized = path.trim().replaceAll('\\', '/')
   const absolute = /^[A-Za-z]:\//.test(normalized) || (normalized.startsWith('/') && !normalized.startsWith('//'))
-  return absolute && !segments.includes('..') && normalized.endsWith('/dist/index.js') &&
-    !Array.from(normalized).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
+  if (!absolute || normalized.split('/').includes('..') ||
+      Array.from(normalized).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) return null
+  return normalized
+}
+
+export function tastytradeLocalEntryReady(path: string) {
+  return localPath(path)?.endsWith('/dist/index.js') ?? false
+}
+
+export function ponoLocalAdapterScript(id: string | undefined) {
+  if (id === 'pono-tradier') return 'tradier_market.py'
+  if (id === 'pono-tradovate') return 'tradovate_positions.py'
+  return undefined
+}
+
+export function ponoLocalAdapterReady(command: string, args: readonly string[], script: string) {
+  const executable = localPath(command)?.split('/').pop()
+  const argument = args.length === 1 ? localPath(args[0] ?? '') : null
+  return !!executable && /^python(?:3(?:\.[0-9]+)?)?(?:\.exe)?$/i.test(executable) &&
+    (argument?.endsWith(`/${script}`) ?? false)
 }

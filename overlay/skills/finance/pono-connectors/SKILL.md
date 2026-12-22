@@ -54,3 +54,67 @@ if the user wants to remove a previously granted external connection.
 For this source version, the CLI performs no network requests and writes no
 configuration. The user's installed Hermes connector manager and vendor flow
 would need separate compatibility and consent testing before any live use.
+
+## Tradier: optional working Pono local MCP, quotes only
+
+This is a Pono adapter to Tradier's official [Get Quotes API](https://docs.tradier.com/brokerage-api/markets/get-quotes),
+not a Tradier-published MCP. It offers one read-only market quote snapshot
+tool. No account, position, balance, history, or order endpoints are installed
+by this adapter. Quote data is from the user's own entitlement; keep research
+within the provider's terms. Sandbox quotes are delayed.
+
+1. If you choose to set it up, create an isolated Python virtual environment
+   and install from `scripts/tradier_market_requirements.txt`. Use the absolute
+   path to that environment's Python executable in the native Add MCP form
+   with stdio transport. Set its sole argument to the absolute path to
+   `scripts/tradier_market.py`.
+2. Configure `PONO_TRADIER_TOKEN` through your local credential environment
+   and use native environment passthrough by name only. Never paste the
+   value into chat, repository, MCP JSON, or a log.
+3. Leave `PONO_TRADIER_ENV` unset or set it to `sandbox` (default). Only choose
+   `production` if you have separately confirmed eligible production access
+   and want to use it. The adapter only calls the corresponding fixed
+   [official endpoint](https://docs.tradier.com/brokerage-api/overview/endpoints).
+4. Review and click native Save yourself. Hermes can probe by starting the
+   process; it makes no provider calls until the quote tool is invoked.
+
+## NinjaTrader / Tradovate: optional local account-positions MCP
+
+This is a Pono adapter, not a vendor-published MCP. Official vendor sources:
+[demo/live REST partitions](https://github.com/tradovate/example-api-faq/blob/680ca88422d211f0d7f20849780df535d6693848/docs/HowIsTheTradovateApiPartitioned.md),
+[account list and bearer tutorial](https://github.com/tradovate/example-api-js/tree/f139d412b32f78ce19e316ecfc16ef729571fe9d/tutorial/Access/EX-1-Simple-Request),
+and [account-scoped position endpoint/schema](https://github.com/tradovate/example-api-csharp-trading/blob/e427380468911525bd032a0b1364c2af4981b8ac/swagger/services.swagger.yaml#L2650-L2672).
+
+1. Confirm your own [Tradovate API eligibility](https://support.ninjatrader.com/s/article/Tradovate-API-Access?language=en_US),
+   the correct environment, and the token's right to read your chosen account.
+   Use a provider-approved access token, never a website session cookie,
+   password, client secret or market-data token. This adapter does not obtain,
+   refresh, validate remotely, or store tokens. Update an expired token in your
+   credential environment yourself.
+2. Install the same optional pinned MCP SDK requirements used by the Tradier
+   adapter in your own isolated Python environment. In native Hermes Add MCP,
+   choose stdio, enter its absolute Python executable, and use the absolute
+   path to `scripts/tradovate_positions.py` as the sole argument. Keep both
+   rollout scripts together as distributed.
+3. Configure `PONO_TRADOVATE_ACCOUNT_ID` (the positive numeric account ID) and
+   `PONO_TRADOVATE_TOKEN` in the local environment and pass through their names.
+   `PONO_TRADOVATE_ENV` defaults to `demo`; choose `live` explicitly only if
+   intended and authorized. Do not place values in chat or committed config.
+4. On tool invocation only, the adapter verifies account membership, then
+   queries only that account's positions with GET. The tool can share contract
+   identifiers, net quantities and average net prices with your selected
+   model, so only invoke it if appropriate. It never returns account
+   identifiers or discovers market data, cash balances, orders, or fills.
+
+
+The Tradier and Tradovate provider cards offer a native **Configure** draft.
+It fills the transport and sandbox/demo selector, but waits for the absolute
+Python executable and matching adapter script paths. Path checks are local
+syntax checks, not filesystem verification; select Python from the environment
+where you installed the SDK and an existing copy of the intended adapter.
+The Hermes MCP client optionally ships its own SDK (upstream v1.0.0 declares
+`mcp==2.3.0` in its MCP extra); it is not a guarantee that the adapter's tested
+`mcp==1.26.0` is present in the chosen external Python. Use the provided
+requirements in a separate environment rather than changing Hermes's packages.
+Opening the draft changes nothing. Explicit Save may initiate Hermes's normal
+local probe, but the adapter does not call the vendor at startup.

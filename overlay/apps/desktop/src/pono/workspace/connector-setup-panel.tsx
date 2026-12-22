@@ -28,6 +28,9 @@ export function ConnectorSetupPanel() {
                 <ul>
                   {wizard.requires.map(requirement => <li key={requirement}>{requirement}</li>)}
                 </ul>
+                {configureRoute && (provider.id === 'tradier' || provider.id === 'tradovate') && (
+                  <p>Optional Pono local MCP. Setup needs your Python executable and the packaged or source adapter's local path.</p>
+                )}
                 {configureRoute && <Link to={configureRoute}>Configure {provider.name} in Hermes</Link>}
                 {endpoint && <p>Server URL: <code>{endpoint}</code></p>}
                 {command && (

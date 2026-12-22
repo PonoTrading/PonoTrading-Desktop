@@ -145,22 +145,45 @@ module.exports = {
   ...(process.platform === 'darwin'
     ? { afterSign: 'scripts/notarize.mjs', artifactBuildCompleted: 'scripts/notarize-dmg.mjs' }
     : {}),
+  // These are sealed source assets, not installed user skills or a profile
+  // snapshot. The Hermes payload separately seeds skills through its own
+  // tracked-revision skills/ tree. Never add profile directories or globs.
   extraResources: [
     { from: '../../pono_specialists.py', to: 'pono_specialists.py' },
     {
       from: '../../skills/finance/pono-bars',
       to: 'pono-bars',
-      filter: ['example.csv', 'scripts/bars.py', 'scripts/import_vendor_bars.py', 'scripts/chart_window.py', 'scripts/chart_index.py']
+      filter: [
+        'SKILL.md', 'requirements-parquet.txt', 'example.csv',
+        'scripts/bars.py', 'scripts/import_vendor_bars.py', 'scripts/chart_window.py', 'scripts/chart_index.py',
+        'scripts/session_study.py', 'examples/session-study/bars.csv', 'examples/session-study/windows.csv'
+      ]
     },
     {
       from: '../../skills/finance/pono-ledger',
       to: 'pono-ledger',
-      filter: ['examples/journal.csv', 'examples/expenses.csv', 'scripts/ledger.py', 'scripts/ledger_store.py', 'scripts/nt8_trades.py', 'scripts/ledger_analytics.py']
+      filter: [
+        'SKILL.md', 'examples/journal.csv', 'examples/expenses.csv', 'scripts/ledger.py', 'scripts/ledger_store.py',
+        'scripts/nt8_trades.py', 'scripts/ledger_analytics.py', 'scripts/prop_accounts.py'
+      ]
     },
     {
       from: '../../skills/finance/pono-notebooks',
       to: 'pono-notebooks',
-      filter: ['scripts/workbench.py', 'templates/market-research.ipynb', 'templates/synthetic.csv', 'templates/requirements.txt', 'templates/START-HERE.md']
+      filter: ['SKILL.md', 'scripts/workbench.py', 'templates/market-research.ipynb', 'templates/synthetic.csv', 'templates/requirements.txt', 'templates/START-HERE.md']
+    },
+    {
+      from: '../../skills/finance/pono-connectors',
+      to: 'pono-connectors',
+      filter: [
+        'SKILL.md', 'scripts/catalog.json', 'scripts/catalog.py', 'scripts/tradier_market.py',
+        'scripts/tradier_market_requirements.txt', 'scripts/tradovate_positions.py'
+      ]
+    },
+    {
+      from: '../../skills/finance/pono-ledger-transfer',
+      to: 'pono-ledger-transfer',
+      filter: ['SKILL.md', 'scripts/receipt.py']
     },
     {
       from: 'build/install-stamp.json',

@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { connectorSetupDraft } from '@/pono/workspace/connector-setup-data'
 
+import type { AddServerDraft } from './add-server-draft'
 import { AddServerDialog, type AddServerDialogProps } from './add-dialog'
 
 vi.mock('@/i18n', () => ({
@@ -22,7 +23,14 @@ vi.mock('@/components/ui/button', () => ({
 vi.mock('@/store/notifications', () => ({ notifyError: vi.fn() }))
 vi.mock('../mcp/mcp-editor', () => ({ McpJsonEditor: () => null }))
 vi.mock('./add-server-form', () => ({
-  AddServerForm: ({ draft }: { draft: { url: string; auth: string } }) => <output>{draft.url} {draft.auth}</output>
+  AddServerForm: ({ draft, onChange }: { draft: AddServerDraft; onChange: (draft: AddServerDraft) => void }) => (
+    <>
+      <output>{draft.url} {draft.auth}</output>
+      <input aria-label="Executable" value={draft.command} onChange={e => onChange({ ...draft, command: e.target.value })} />
+      <input aria-label="Script" value={draft.args[0]?.value ?? ''}
+        onChange={e => onChange({ ...draft, args: [{ id: -1, value: e.target.value }] })} />
+    </>
+  )
 }))
 vi.mock('./data/rpc', () => ({ setMcpBearerToken: vi.fn() }))
 
@@ -51,4 +59,29 @@ it('cannot save tastytrade until the user supplies the local build path', () => 
   fireEvent.click(save)
   expect(addServerEntry).not.toHaveBeenCalled()
   unmount()
+})
+
+it.each([
+  ['tradier', 'tradier_market.py', { PONO_TRADIER_ENV: 'sandbox' }],
+  ['tradovate', 'tradovate_positions.py', { PONO_TRADOVATE_ENV: 'demo' }]
+] as const)('keeps %s inert until valid local paths and an explicit Save', (id, script, env) => {
+  const addServerEntry = vi.fn().mockResolvedValue(false)
+  const controller = { servers: {}, addServerEntry } as unknown as AddServerDialogProps['controller']
+  render(<AddServerDialog controller={controller} initialDraft={connectorSetupDraft(id)} onOpenChange={vi.fn()} open profile="local" />)
+  const save = screen.getByRole('button', { name: 'Save' })
+  if (!(save instanceof HTMLButtonElement)) throw new Error('Expected a Save button')
+  expect(save.disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText('Executable'), { target: { value: '/tmp/local-venv/bin/python' } })
+  fireEvent.change(screen.getByLabelText('Script'), { target: { value: `../${script}` } })
+  expect(save.disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText('Script'), { target: { value: '/tmp/scripts/not-the-adapter.py' } })
+  expect(save.disabled).toBe(true)
+  const path = `/tmp/my adapter folder/${script}`
+  fireEvent.change(screen.getByLabelText('Script'), { target: { value: path } })
+  expect(save.disabled).toBe(false)
+  expect(addServerEntry).not.toHaveBeenCalled()
+  fireEvent.click(save)
+  expect(addServerEntry).toHaveBeenCalledExactlyOnceWith(`pono-${id}`, {
+    command: '/tmp/local-venv/bin/python', args: [path], env
+  })
 })

@@ -26,4 +26,4 @@ jobs:
           python -m unittest discover -s tests
           python -m unittest discover -s overlay/tests/skills -p "test_pono*.py"
       - name: Verify local desktop bridge fixtures
-        run: node --experimental-strip-types --test tests/pono-bars-bridge.test.mts tests/pono-chart-bridge.test.mts tests/pono-research-bridge.test.mts tests/pono-fundedflow.test.mts tests/pono-fundedflow-ipc.test.mts tests/pono-store-bridge.test.mts tests/pono-analytics-bridge.test.mts tests/pono-prop-bridge.test.mts tests/pono-specialists-bridge.test.mts tests/pono-session-study-bridge.test.mts tests/pono-presentation.test.mjs
+        run: node --experimental-strip-types --test tests/pono-bars-bridge.test.mts tests/pono-chart-bridge.test.mts tests/pono-research-bridge.test.mts tests/pono-fundedflow.test.mts tests/pono-fundedflow-ipc.test.mts tests/pono-store-bridge.test.mts tests/pono-analytics-bridge.test.mts tests/pono-prop-bridge.test.mts tests/pono-specialists-bridge.test.mts tests/pono-session-study-bridge.test.mts tests/pono-presentation.test.mjs tests/pono-packaged-resources.test.mjs

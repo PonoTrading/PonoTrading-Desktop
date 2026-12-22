@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import type { ProfileScope } from '@/hermes'
 import { useI18n } from '@/i18n'
-import { tastytradeLocalEntryReady } from '@/pono/workspace/connector-setup-data'
+import { ponoLocalAdapterReady, ponoLocalAdapterScript, tastytradeLocalEntryReady } from '@/pono/workspace/connector-setup-data'
 import { notifyError } from '@/store/notifications'
 
 import { McpJsonEditor } from '../mcp/mcp-editor'
@@ -33,9 +33,12 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
   const nameTaken = name !== '' && name in controller.servers
   const tastyPreset = initialDraft?.name === 'pono-tastytrade'
   const localPreset = initialDraft?.transport === 'stdio'
+  const adapterScript = ponoLocalAdapterScript(initialDraft?.name)
   const missingLocalEntry = tastyPreset && draft.transport === 'stdio' &&
     !tastytradeLocalEntryReady(draft.args[0]?.value ?? '')
-  const canSave = !saving && !nameTaken && !missingLocalEntry && isDraftComplete(draft) && !controller.profilePending
+  const missingAdapter = adapterScript !== undefined &&
+    (draft.transport !== 'stdio' || !ponoLocalAdapterReady(draft.command, draft.args.map(row => row.value), adapterScript))
+  const canSave = !missingAdapter && !saving && !nameTaken && !missingLocalEntry && isDraftComplete(draft) && !controller.profilePending
 
   const discardRawDraft = () => {
     if (controller.dirty) {
@@ -107,6 +110,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
                 Opening this draft does not install or start anything. Saving tells Hermes to probe this server;
                 for Alpaca, uvx may fetch the pinned package. Review before saving.
                 {tastyPreset && ' Enter the absolute path to dist/index.js from your official tastytrade build in the first argument.'}
+                {adapterScript && ` Enter the absolute path to Python in your own MCP SDK environment, then the absolute path to ${adapterScript} as the sole argument. Create the Python environment and install the optional SDK separately before saving.`}
                 {' Use environment-variable passthrough for any provider credentials, not pasted secret values.'}
               </p>
             )}

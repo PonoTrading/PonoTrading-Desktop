@@ -382,11 +382,17 @@ def nt8_rows(path, settings):
     count = 0
     seen = set()
     with path.open('rb') as raw_file:
-        if file_identity(os.fstat(raw_file.fileno())) != expected:
+        hashed = file_identity(os.fstat(raw_file.fileno()))
+        if not same_open_csv(expected, hashed) or file_identity(path.stat()) != expected:
             raise ValueError('CSV changed before reading')
         checksum = nt8.file_sha(raw_file)
+        if file_identity(os.fstat(raw_file.fileno())) != hashed or file_identity(path.stat()) != expected:
+            raise ValueError('CSV changed while hashing; no rows imported')
     with path.open(encoding='utf-8-sig', newline='') as input_:
-        if file_identity(os.fstat(input_.fileno())) != expected:
+        opened = file_identity(os.fstat(input_.fileno()))
+        # Both handles must identify the same unchanged bytes. Ctime is only
+        # excluded for the unlike path-vs-handle comparison on Windows.
+        if not same_open_csv(expected, opened) or opened != hashed or file_identity(path.stat()) != expected:
             raise ValueError('CSV changed before reading')
         reader = csv.reader(input_, strict=True)
         keys = [key.strip().casefold() for key in next(reader, ())]
@@ -417,7 +423,7 @@ def nt8_rows(path, settings):
                         'raw_fees': {key: raw[key][:120] for key in nt8.ITEMIZED if key in raw},
                         'settings': options}
             yield body, None, external, None, metadata
-        if file_identity(os.fstat(input_.fileno())) != expected or file_identity(path.stat()) != expected:
+        if file_identity(os.fstat(input_.fileno())) != opened or file_identity(path.stat()) != expected:
             raise ValueError('CSV changed while reading; no rows imported')
         if count == 0:
             raise ValueError('CSV has no records')

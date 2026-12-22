@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
+
+const desktop = fileURLToPath(new URL('../overlay/apps/desktop/', import.meta.url))
+const configFile = path.join(desktop, 'electron-builder.config.cjs')
+
+// Execute the actual configuration but stub unrelated platform/signing
+// dependencies. No package manager, signing hook or publisher runs.
+function configuration(variant) {
+  const module = { exports: {} }
+  const store = variant === 'store'
+  const deps = {
+    'node:fs': {},
+    'node:path': path,
+    './update-feed.cjs': { darwinFeed: () => null, linuxFeed: () => null, feedBaseUrl: () => null },
+    './scripts/mac-sign.mjs': { createMacSigner: () => () => {} },
+    './product-identity.cjs': {
+      light: variant === 'light', store, displayName: 'Fixture', appNamePascal: 'Fixture',
+      artifactNamePascal: 'Fixture', token: '', storeMsix: store ? {} : undefined
+    },
+    '../../scripts/msix-shared.mjs': {
+      channelBuildRequest: () => null, sideloadAutoUpdateFeed: () => null
+    },
+    './scripts/mac-icon.cjs': { macIconResource: () => 'fixture' },
+    './package.json': { devDependencies: { electron: '44.0.0' } }
+  }
+  runInNewContext(readFileSync(configFile, 'utf8'), {
+    module, __dirname: desktop, process: { platform: 'linux', env: { HERMES_DESKTOP_VARIANT: variant } },
+    require: key => {
+      assert.ok(Object.hasOwn(deps, key), `Unexpected packaging dependency: ${key}`)
+      return deps[key]
+    }
+  }, { filename: configFile })
+  return module.exports
+}
+
+const required = {
+  'pono-bars': [
+    'SKILL.md', 'requirements-parquet.txt', 'example.csv',
+    'scripts/bars.py', 'scripts/import_vendor_bars.py', 'scripts/chart_window.py', 'scripts/chart_index.py',
+    'scripts/session_study.py', 'examples/session-study/bars.csv', 'examples/session-study/windows.csv'
+  ],
+  'pono-ledger': [
+    'SKILL.md', 'examples/journal.csv', 'examples/expenses.csv', 'scripts/ledger.py', 'scripts/ledger_store.py',
+    'scripts/nt8_trades.py', 'scripts/ledger_analytics.py', 'scripts/prop_accounts.py'
+  ],
+  'pono-notebooks': [
+    'SKILL.md', 'scripts/workbench.py', 'templates/market-research.ipynb', 'templates/synthetic.csv',
+    'templates/requirements.txt', 'templates/START-HERE.md'
+  ],
+  'pono-connectors': [
+    'SKILL.md', 'scripts/catalog.json', 'scripts/catalog.py',
+    'scripts/tradier_market.py', 'scripts/tradier_market_requirements.txt', 'scripts/tradovate_positions.py'
+  ],
+  'pono-ledger-transfer': ['SKILL.md', 'scripts/receipt.py']
+}
+
+test('each packaging variant copies only explicit local source assets into resource-relative destinations', () => {
+  for (const variant of ['', 'light', 'bundled', 'store']) {
+    const config = configuration(variant)
+    assert.equal(JSON.stringify(config.files), JSON.stringify(['dist/**', 'package.json']))
+    const mappings = config.extraResources.filter(item => item.to.startsWith('pono-'))
+    assert.deepEqual(Array.from(mappings, item => item.to).sort(), Object.keys(required).sort())
+    for (const item of mappings) {
+      assert.equal(item.from, '../../skills/finance/' + item.to)
+      assert.deepEqual(Array.from(item.filter).sort(), required[item.to].slice().sort())
+      for (const relative of item.filter) {
+        assert.match(relative, /^(?:[a-zA-Z0-9][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9][a-zA-Z0-9_.-]*$/)
+        const parts = relative.split('/')
+        assert.ok(parts.every(part => part !== '..' && !part.startsWith('.')))
+        const file = path.resolve(desktop, item.from, relative)
+        assert.ok(lstatSync(file).isFile(), file)
+      }
+    }
+    const specialist = config.extraResources.find(item => item.to === 'pono_specialists.py')
+    assert.equal(specialist?.from, '../../pono_specialists.py')
+    assert.ok(lstatSync(path.resolve(desktop, specialist.from)).isFile())
+    assert.equal(config.extraResources.some(item => item.to === 'agent-payload'), ['bundled', 'store'].includes(variant))
+  }
+})
+
+test('lookups succeed from a resources-only staging directory', () => {
+  const resourceRoot = mkdtempSync(path.join(tmpdir(), 'pono-package-resources-'))
+  try {
+    for (const item of configuration('bundled').extraResources) {
+      if (!Object.hasOwn(required, item.to) && item.to !== 'pono_specialists.py') continue
+      for (const relative of item.filter ?? ['']) {
+        const to = path.join(resourceRoot, item.to, relative)
+        mkdirSync(path.dirname(to), { recursive: true })
+        copyFileSync(path.resolve(desktop, item.from, relative), to)
+      }
+    }
+    const python = process.env.PONO_TEST_PYTHON || (process.platform === 'win32' ? 'python' : 'python3')
+    const run = (entry, ...args) => {
+      const result = spawnSync(python, ['-B', path.join(resourceRoot, entry), ...args],
+        { cwd: resourceRoot, encoding: 'utf8', timeout: 10000 })
+      assert.equal(result.status, 0, result.stderr || String(result.error))
+      return result.stdout
+    }
+    const example = 'pono-bars/examples/session-study/'
+    const study = JSON.parse(run('pono-bars/scripts/session_study.py', path.join(resourceRoot, example, 'bars.csv'),
+      '--schedule', path.join(resourceRoot, example, 'windows.csv'), '--symbol', 'DEMO', '--seconds', '60'))
+    assert.equal(study.sessions.length, 4)
+    const scope = ['--data-root', path.join(resourceRoot, 'synthetic-local-state'),
+      '--account-id', 'local', '--workspace-id', 'packaging-test']
+    const props = JSON.parse(run('pono-ledger/scripts/prop_accounts.py', ...scope, 'examples'))
+    assert.ok(props.examples.length > 0)
+    const journal = JSON.parse(run('pono-ledger/scripts/ledger_store.py', ...scope, 'list', '--kind', 'trade'))
+    assert.equal(journal.total, 0)
+    const starter = JSON.parse(run('pono-notebooks/scripts/workbench.py', 'create', path.join(resourceRoot, 'study')))
+    assert.ok(lstatSync(path.join(starter.directory, starter.notebook)).isFile())
+    const broker = JSON.parse(run('pono-connectors/scripts/catalog.py', 'tradingview'))
+    assert.equal(broker.id, 'tradingview')
+    // Parse only; no SDK import, env files, secrets or network in package tests.
+    const scripts = path.join(resourceRoot, 'pono-connectors', 'scripts')
+    const adapterNames = ['tradier_market.py', 'tradovate_positions.py']
+    const validation = spawnSync(python, ['-B', '-I', '-c',
+      'import pathlib, sys; [compile(pathlib.Path(p).read_bytes(), p, "exec") for p in sys.argv[1:]]',
+      ...adapterNames.map(name => path.join(scripts, name))],
+    { cwd: resourceRoot, encoding: 'utf8', timeout: 10000 })
+    assert.equal(validation.status, 0, validation.stderr || String(validation.error))
+    assert.match(readFileSync(path.join(scripts, 'tradier_market_requirements.txt'), 'utf8'), /^mcp==\d+\.\d+\.\d+\s*$/)
+    run('pono-ledger-transfer/scripts/receipt.py', '--help')
+    run('pono_specialists.py', '--help')
+  } finally {
+    rmSync(resourceRoot, { recursive: true, force: true })
+  }
+})

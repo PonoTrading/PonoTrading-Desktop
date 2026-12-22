@@ -89,14 +89,15 @@
     "name": "NinjaTrader / Tradovate",
     "kind": "official_api",
     "docs": "https://support.ninjatrader.com/s/article/Tradovate-API-Access?language=en_US",
-    "setup": "Verify eligible Tradovate account and vendor approval first. Market data including historical/replay can require a separate CME agreement. Start with statement export.",
+    "setup": "Verify eligible Tradovate account and vendor approval first. Market data including historical/replay can require a separate CME agreement. Optional Pono stdio adapter reads positions for one configured account; start with demo. Statement export remains available.",
     "state": "setup_guide_only",
     "wizard": {
       "kind": "vendor_api",
       "requires": [
         "Tradovate-created account",
         "Confirmed API access",
-        "Separate exchange market-data entitlement where needed"
+        "Separate exchange market-data entitlement where needed",
+        "See the pono-connectors skill for optional local Tradovate MCP setup; a provider-issued token and numeric account ID are required"
       ],
       "connection_requires_user_approval": true
     }
@@ -218,13 +219,13 @@
     "name": "Tradier",
     "kind": "official_api",
     "docs": "https://docs.tradier.com/brokerage-api/overview/authentication",
-    "setup": "Use Tradier's official brokerage API; start with sandbox or least-privilege research access.",
+    "setup": "Optional Pono local MCP reads quote snapshots from Tradier's official API. Start with sandbox. Tradier did not publish this adapter.",
     "state": "setup_guide_only",
     "wizard": {
       "kind": "vendor_api",
       "requires": [
-        "Tradier account",
-        "Vendor-issued sandbox or production token held outside chat"
+        "Tradier account and provider-issued token kept out of chat and config values",
+        "See the pono-connectors skill for the local Tradier Python MCP install and native stdio setup"
       ],
       "connection_requires_user_approval": true
     }
