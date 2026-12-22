@@ -313,7 +313,7 @@ export const connectorSetupData = [
 ] as const
 
 export function connectorSetupPreset(id: string | null) {
-  if (id !== 'tradingview' && id !== 'webull' && id !== 'alpaca' && id !== 'tastytrade' && id !== 'tradier' && id !== 'tradovate') return null
+  if (id !== 'ibkr' && id !== 'tradingview' && id !== 'webull' && id !== 'alpaca' && id !== 'tastytrade' && id !== 'tradier' && id !== 'tradovate') return null
   return connectorSetupData.find(provider => provider.id === id) ?? null
 }
 
@@ -324,6 +324,9 @@ export function connectorSetupRoute(id: string) {
 export function connectorSetupDraft(id: string | null) {
   const provider = connectorSetupPreset(id)
   if (!provider) return undefined
+  if (provider.id === 'ibkr') {
+    return { name: 'pono-ibkr', url: provider.endpoint, transport: 'http' } as const
+  }
   if ('endpoint' in provider) {
     return { name: `pono-${provider.id}`, url: provider.endpoint, transport: 'http', auth: 'oauth' } as const
   }

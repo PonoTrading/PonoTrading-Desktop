@@ -28,7 +28,10 @@ describe('ConnectorSetupPanel', () => {
       name: 'pono-webull', url: 'https://api.webull.com/mcp', transport: 'http', auth: 'oauth'
     })
     expect(connectorSetupDraft('webull&url=https://arbitrary.example')).toBeUndefined()
-    expect(connectorSetupRoute('ibkr')).toBeNull()
+    expect(connectorSetupRoute('ibkr')).toBe('/capabilities?tab=connectors&ponoSetup=ibkr')
+    expect(connectorSetupDraft('ibkr')).toEqual({
+      name: 'pono-ibkr', url: 'https://api.ibkr.com/v1/api/mcp-public', transport: 'http'
+    })
     expect(connectorSetupRoute('__proto__')).toBeNull()
   })
 

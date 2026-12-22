@@ -28,6 +28,8 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
   const [draft, setDraft] = useState<AddServerDraft>(() => ({ ...EMPTY_ADD_DRAFT, ...initialDraft }))
   const [raw, setRaw] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [authReviewed, setAuthReviewed] = useState(false)
+  const ibkrDraft = initialDraft?.name === 'pono-ibkr'
 
   const name = draft.name.trim()
   const nameTaken = name !== '' && name in controller.servers
@@ -38,7 +40,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
     !tastytradeLocalEntryReady(draft.args[0]?.value ?? '')
   const missingAdapter = adapterScript !== undefined &&
     (draft.transport !== 'stdio' || !ponoLocalAdapterReady(draft.command, draft.args.map(row => row.value), adapterScript))
-  const canSave = !missingAdapter && !saving && !nameTaken && !missingLocalEntry && isDraftComplete(draft) && !controller.profilePending
+  const canSave = (!ibkrDraft || authReviewed) && !missingAdapter && !saving && !nameTaken && !missingLocalEntry && isDraftComplete(draft) && !controller.profilePending
 
   const discardRawDraft = () => {
     if (controller.dirty) {
@@ -50,6 +52,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
     discardRawDraft()
     setDraft(EMPTY_ADD_DRAFT)
     setRaw(false)
+    setAuthReviewed(false)
     onOpenChange(false)
   }
 
@@ -114,7 +117,22 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
                 {' Use environment-variable passthrough for any provider credentials, not pasted secret values.'}
               </p>
             )}
-            <AddServerForm draft={draft} nameTaken={nameTaken} onChange={setDraft} />
+            {ibkrDraft && (
+              <p>
+                Interactive Brokers publishes this endpoint. The authentication method and compatibility with Hermes
+                are not verified. Use the authentication option IBKR documents for your setup. Do not save if unsure.
+              </p>
+            )}
+            <AddServerForm draft={draft} nameTaken={nameTaken} onChange={next => {
+              if (ibkrDraft) setAuthReviewed(false)
+              setDraft(next)
+            }} />
+            {ibkrDraft && (
+              <label>
+                <input type="checkbox" checked={authReviewed} onChange={event => setAuthReviewed(event.target.checked)} />
+                I checked IBKR's instructions and selected the appropriate authentication.
+              </label>
+            )}
           </div>
         )}
 
@@ -125,9 +143,11 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
             </Button>
           ) : (
             <>
-              <Button onClick={openRaw} size="sm" variant="outline">
-                {copy.editJson}
-              </Button>
+              {!ibkrDraft && (
+                <Button onClick={openRaw} size="sm" variant="outline">
+                  {copy.editJson}
+                </Button>
+              )}
               <Button
                 className="ml-auto"
                 disabled={!canSave}

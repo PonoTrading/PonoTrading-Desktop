@@ -85,3 +85,21 @@ it.each([
     command: '/tmp/local-venv/bin/python', args: [path], env
   })
 })
+
+it('keeps the IBKR endpoint-only draft inert until auth is reviewed and Save is clicked', () => {
+  const addServerEntry = vi.fn().mockResolvedValue(false)
+  const controller = { servers: {}, addServerEntry } as unknown as AddServerDialogProps['controller']
+  render(<AddServerDialog controller={controller} initialDraft={connectorSetupDraft('ibkr')} onOpenChange={vi.fn()} open profile="local" />)
+  const save = screen.getByRole('button', { name: 'Save' })
+  expect(screen.getByText('https://api.ibkr.com/v1/api/mcp-public none')).toBeTruthy()
+  expect(screen.getByText(/compatibility with Hermes are not verified/)).toBeTruthy()
+  if (!(save instanceof HTMLButtonElement)) throw new Error('Expected Save button')
+  expect(save.disabled).toBe(true)
+  fireEvent.click(save)
+  expect(addServerEntry).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('checkbox'))
+  expect(save.disabled).toBe(false)
+  expect(addServerEntry).not.toHaveBeenCalled()
+  fireEvent.click(save)
+  expect(addServerEntry).toHaveBeenCalledExactlyOnceWith('pono-ibkr', { url: 'https://api.ibkr.com/v1/api/mcp-public' })
+})
