@@ -177,7 +177,8 @@ module.exports = {
       to: 'pono-connectors',
       filter: [
         'SKILL.md', 'scripts/catalog.json', 'scripts/catalog.py', 'scripts/tradier_market.py',
-        'scripts/tradier_market_requirements.txt', 'scripts/tradovate_positions.py'
+        'scripts/tradier_market_requirements.txt', 'scripts/tradovate_positions.py',
+        'scripts/topstepx_positions.py', 'scripts/TOPSTEPX-SETUP.md'
       ]
     },
     {

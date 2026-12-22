@@ -118,3 +118,17 @@ The Hermes MCP client optionally ships its own SDK (upstream v1.0.0 declares
 requirements in a separate environment rather than changing Hermes's packages.
 Opening the draft changes nothing. Explicit Save may initiate Hermes's normal
 local probe, but the adapter does not call the vendor at startup.
+
+
+## TopstepX: optional local positions MCP
+
+See [TOPSTEPX-SETUP.md](scripts/TOPSTEPX-SETUP.md) for device rules,
+paid API access and eligibility, and user-owned session token setup. The TopstepX **Configure**
+draft supplies stdio only; you supply the paths to the existing Python SDK
+environment and `topstepx_positions.py`. Start on your personal
+device. Topstep allows private-server read-only analytics but requires
+trading and order transmission to originate from your personal device. The packaged scripts live in
+the app's `resources/pono-connectors/scripts` directory (on macOS,
+`Contents/Resources/pono-connectors/scripts`). Nothing launches until you save
+and Hermes performs its normal probe. The adapter calls the provider only
+when you invoke the account-positions tool.

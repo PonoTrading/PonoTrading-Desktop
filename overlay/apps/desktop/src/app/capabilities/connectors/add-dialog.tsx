@@ -113,6 +113,8 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
                 Opening this draft does not install or start anything. Saving tells Hermes to probe this server;
                 for Alpaca, uvx may fetch the pinned package. Review before saving.
                 {tastyPreset && ' Enter the absolute path to dist/index.js from your official tastytrade build in the first argument.'}
+                {initialDraft?.name === 'pono-topstepx' &&
+                  ' TopstepX requires separate paid API access. Start on your personal device; Topstep allows private-server read-only analytics but prohibits sending orders from a remote server. This adapter only reads positions.'}
                 {adapterScript && ` Enter the absolute path to Python in your own MCP SDK environment, then the absolute path to ${adapterScript} as the sole argument. Create the Python environment and install the optional SDK separately before saving.`}
                 {' Use environment-variable passthrough for any provider credentials, not pasted secret values.'}
               </p>

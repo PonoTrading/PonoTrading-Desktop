@@ -107,13 +107,14 @@
     "name": "TopstepX / ProjectX",
     "kind": "official_api",
     "docs": "https://help.topstep.com/en/articles/11187768-topstepx-api-access",
-    "setup": "Verify API eligibility and plan terms with Topstep; do not subscribe automatically. Read-only journal import is separate from routing orders.",
+    "setup": "Optional Pono MCP reads positions for one approved TopstepX account. Start on your personal device. Topstep permits private-server read-only analytics; orders must originate from your personal device.",
     "state": "setup_guide_only",
     "wizard": {
       "kind": "vendor_api",
       "requires": [
-        "TopstepX account",
-        "Confirm API subscription and allowed account access"
+        "Eligible TopstepX account and separate paid API access",
+        "Set your approved account ID and session token securely; review Topstep API and device rules",
+        "See TOPSTEPX-SETUP.md in the packaged connector scripts for the optional Python dependency"
       ],
       "connection_requires_user_approval": true
     }

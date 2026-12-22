@@ -108,13 +108,14 @@ export const connectorSetupData = [
     "name": "TopstepX / ProjectX",
     "kind": "official_api",
     "docs": "https://help.topstep.com/en/articles/11187768-topstepx-api-access",
-    "setup": "Verify API eligibility and plan terms with Topstep; do not subscribe automatically. Read-only journal import is separate from routing orders.",
+    "setup": "Optional Pono MCP reads positions for one approved TopstepX account. Start on your personal device. Topstep permits private-server read-only analytics; orders must originate from your personal device.",
     "state": "setup_guide_only",
     "wizard": {
       "kind": "vendor_api",
       "requires": [
-        "TopstepX account",
-        "Confirm API subscription and allowed account access"
+        "Eligible TopstepX account and separate paid API access",
+        "Set your approved account ID and session token securely; review Topstep API and device rules",
+        "See TOPSTEPX-SETUP.md in the packaged connector scripts for the optional Python dependency"
       ],
       "connection_requires_user_approval": true
     }
@@ -313,7 +314,7 @@ export const connectorSetupData = [
 ] as const
 
 export function connectorSetupPreset(id: string | null) {
-  if (id !== 'ibkr' && id !== 'tradingview' && id !== 'webull' && id !== 'alpaca' && id !== 'tastytrade' && id !== 'tradier' && id !== 'tradovate') return null
+  if (id !== 'ibkr' && id !== 'tradingview' && id !== 'webull' && id !== 'alpaca' && id !== 'tastytrade' && id !== 'tradier' && id !== 'tradovate' && id !== 'topstepx') return null
   return connectorSetupData.find(provider => provider.id === id) ?? null
 }
 
@@ -329,6 +330,12 @@ export function connectorSetupDraft(id: string | null) {
   }
   if ('endpoint' in provider) {
     return { name: `pono-${provider.id}`, url: provider.endpoint, transport: 'http', auth: 'oauth' } as const
+  }
+  if (provider.id === 'topstepx') {
+    return {
+      name: 'pono-topstepx', transport: 'stdio' as const, command: '',
+      args: [{ id: -1, value: '' }]
+    }
   }
   if (provider.id === 'tradier' || provider.id === 'tradovate') {
     const tradier = provider.id === 'tradier'
@@ -362,6 +369,7 @@ export function tastytradeLocalEntryReady(path: string) {
 export function ponoLocalAdapterScript(id: string | undefined) {
   if (id === 'pono-tradier') return 'tradier_market.py'
   if (id === 'pono-tradovate') return 'tradovate_positions.py'
+  if (id === 'pono-topstepx') return 'topstepx_positions.py'
   return undefined
 }
 
