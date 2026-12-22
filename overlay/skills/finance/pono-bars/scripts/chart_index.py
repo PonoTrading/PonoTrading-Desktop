@@ -12,7 +12,7 @@ from itertools import groupby
 from pathlib import Path
 
 from bars import Window, normalize, parquet_records, records
-from chart_window import MAX_BUCKETS, MAX_NATIVE_SLOTS, identity, summarize_bucket
+from chart_window import MAX_BUCKETS, MAX_NATIVE_SLOTS, identity, same_open_source, summarize_bucket
 
 APP_ID = 0x504F4E43
 VERSION = 1
@@ -47,7 +47,8 @@ def open_index(build_path, path, symbol, source, seconds, before):
     mode = 'rb' if ext == '.parquet' else 'r'
     source_opts = {} if mode == 'rb' else dict(encoding='utf-8-sig', newline='')
     with closing(sqlite3.connect(build_path)) as db, path.open(mode, **source_opts) as file:
-        if identity(os.fstat(file.fileno())) != before:
+        opened = identity(os.fstat(file.fileno()))
+        if not same_open_source(before, opened):
             raise ValueError('Selected source changed; reopen it to create a fresh chart index')
         db.execute('PRAGMA cache_size=-8192')
         db.execute('PRAGMA journal_mode=OFF')
@@ -91,7 +92,7 @@ def open_index(build_path, path, symbol, source, seconds, before):
                     raise ValueError(f'Bar {n}: {err}') from err
         if not count:
             raise ValueError('No bars in selected source')
-        if identity(os.fstat(file.fileno())) != before or identity(path.stat()) != before:
+        if identity(os.fstat(file.fileno())) != opened or identity(path.stat()) != before:
             raise ValueError('Selected source changed during index build; reopen it')
         lo = db.execute('SELECT t FROM physical ORDER BY t ASC LIMIT 1').fetchone()[0]
         hi = db.execute('SELECT t FROM physical ORDER BY t DESC LIMIT 1').fetchone()[0]

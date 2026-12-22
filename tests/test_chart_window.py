@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime
 from pathlib import Path
 
@@ -113,6 +114,24 @@ class ChartWindowTest(unittest.TestCase):
         pq.write_table(tbl, path, row_group_size=1)
         self.assertEqual(self.result(self.cli('--aggregate-seconds', '120')),
                          self.result(self.cli('--aggregate-seconds', '120', path=path)))
+
+
+class SourceIdentityTest(unittest.TestCase):
+    def test_cross_kind_windows_ctime_only(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        self.addCleanup(sys.path.pop, 0)
+        import chart_window
+        before = (1, 7, 100, 11, 20)
+        opened = (1, 7, 100, 11, 11)
+        with patch.object(chart_window.os, 'name', 'nt'):
+            self.assertTrue(chart_window.same_open_source(before, opened))
+            for field in range(4):
+                mutated = list(opened)
+                mutated[field] += 1
+                self.assertFalse(chart_window.same_open_source(before, tuple(mutated)))
+        with patch.object(chart_window.os, 'name', 'posix'):
+            self.assertFalse(chart_window.same_open_source(before, opened))
+            self.assertTrue(chart_window.same_open_source(before, before))
 
 
 if __name__ == '__main__':

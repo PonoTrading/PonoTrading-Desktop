@@ -44,7 +44,7 @@ class IndexTests(unittest.TestCase):
         self.assertNotIn(str(self.root), call.stdout)
         return json.loads(call.stdout)
 
-    def fail(self, call, match):
+    def rejects(self, call, match):
         self.assertEqual(call.returncode, 2, call.stderr)
         self.assertFalse(call.stdout)
         self.assertIn(match, call.stderr)
@@ -70,9 +70,9 @@ class IndexTests(unittest.TestCase):
         data = self.payload(self.call('build'))
         self.assertEqual(data['symbol'], 'DEMO')
         self.assertIsNone(data['base_seconds'])
-        self.fail(self.get(), 'Confirm the actual native')
-        self.fail(self.get('--seconds', '90'), 'disagrees')
-        self.fail(self.get('--seconds', '60', '--symbol', 'OTHER'), 'does not match')
+        self.rejects(self.get(), 'Confirm the actual native')
+        self.rejects(self.get('--seconds', '90'), 'disagrees')
+        self.rejects(self.get('--seconds', '60', '--symbol', 'OTHER'), 'does not match')
         self.assertEqual(self.payload(self.get('--seconds', '60'))['symbol'], 'DEMO')
 
     def test_unlabeled_source_requires_user_symbol_and_interval(self):
@@ -80,27 +80,27 @@ class IndexTests(unittest.TestCase):
         data = self.payload(self.call('build'))
         self.assertIsNone(data['symbol'])
         self.assertTrue(data['interval_evidence']['uniform_delta'])
-        self.fail(self.get('--seconds', '60'), 'Provide the exact series')
+        self.rejects(self.get('--seconds', '60'), 'Provide the exact series')
         out = self.payload(self.get('--seconds', '60', '--symbol', 'ACTUAL'))
         self.assertEqual(out['symbol'], 'ACTUAL')
 
     def test_index_stale_on_source_replacement_and_no_overwrite(self):
         self.payload(self.call('build'))
         before = self.index.read_bytes()
-        self.fail(self.call('build'), 'already exists')
+        self.rejects(self.call('build'), 'already exists')
         self.assertEqual(before, self.index.read_bytes())
         replace = self.root / 'other.csv'
         replace.write_bytes(self.csv.read_bytes())
         os.replace(replace, self.csv)
-        self.fail(self.get('--seconds', '60'), 'no longer matches')
+        self.rejects(self.get('--seconds', '60'), 'no longer matches')
         self.assertEqual(before, self.index.read_bytes())
 
     def test_conflict_rejection_leaves_no_ready_index(self):
         self.source(A + A.replace('100,103', '100,106'))
-        self.fail(self.call('build'), 'Conflicting bars')
+        self.rejects(self.call('build'), 'Conflicting bars')
         self.assertFalse(self.index.exists())
         self.source(A + B.replace('DEMO', 'DIFFERENT'))
-        self.fail(self.call('build'), 'Mixed instruments')
+        self.rejects(self.call('build'), 'Mixed instruments')
         self.assertFalse(self.index.exists())
 
     @unittest.skipUnless(importlib.util.find_spec('pyarrow'), 'optional PyArrow not installed')

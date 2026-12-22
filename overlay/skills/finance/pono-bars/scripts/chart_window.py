@@ -21,6 +21,12 @@ def identity(st):
     return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
+def same_open_source(path_identity, fd_identity):
+    # Windows can report creation time for a path but last-write time on an
+    # opened handle. Compare these clocks only against the same kind of stat.
+    return path_identity[:4] == fd_identity[:4] if os.name == 'nt' else path_identity == fd_identity
+
+
 def summarize_bucket(rows, bucket_start, expected_count, partial):
     opening = high = low = close = first = last = None
     count = 0
@@ -121,11 +127,12 @@ def read_file(path, symbol, source, start, end, seconds, aggregate_seconds, limi
     mode = 'rb' if ext == '.parquet' else 'r'
     kwargs = {} if mode == 'rb' else dict(encoding='utf-8-sig', newline='')
     with path.open(mode, **kwargs) as file:
-        if identity(os.fstat(file.fileno())) != before:
+        opened = identity(os.fstat(file.fileno()))
+        if not same_open_source(before, opened):
             raise ValueError('Source changed before chart read; reopen the selected export')
         with closing(parquet_records(file) if ext == '.parquet' else records(file, 'csv', symbol)) as rows:
             result = read_page(rows, **options)
-        if identity(os.fstat(file.fileno())) != before or identity(path.stat()) != before:
+        if identity(os.fstat(file.fileno())) != opened or identity(path.stat()) != before:
             raise ValueError('Source changed during chart read; reopen the selected export')
     return result
 
