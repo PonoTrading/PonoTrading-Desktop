@@ -312,8 +312,8 @@ export const connectorSetupData = [
 ] as const
 
 export function connectorSetupPreset(id: string | null) {
-  if (id !== 'tradingview' && id !== 'webull') return null
-  return connectorSetupData.find(provider => provider.id === id && 'endpoint' in provider) ?? null
+  if (id !== 'tradingview' && id !== 'webull' && id !== 'alpaca' && id !== 'tastytrade') return null
+  return connectorSetupData.find(provider => provider.id === id) ?? null
 }
 
 export function connectorSetupRoute(id: string) {
@@ -322,6 +322,24 @@ export function connectorSetupRoute(id: string) {
 
 export function connectorSetupDraft(id: string | null) {
   const provider = connectorSetupPreset(id)
-  if (!provider || !('endpoint' in provider)) return undefined
-  return { name: `pono-${provider.id}`, url: provider.endpoint, transport: 'http', auth: 'oauth' } as const
+  if (!provider) return undefined
+  if ('endpoint' in provider) {
+    return { name: `pono-${provider.id}`, url: provider.endpoint, transport: 'http', auth: 'oauth' } as const
+  }
+  if (provider.id !== 'alpaca' && provider.id !== 'tastytrade') return undefined
+  const example = provider.wizard.example
+  return {
+    name: `pono-${provider.id}`, transport: 'stdio', command: example.command,
+    args: example.args.map((value, id) => ({ id: -(id + 1), value: provider.id === 'tastytrade' ? '' : value })),
+    env: Object.entries(example.fixed_environment).map(([key, value], id) => ({ id: -(id + 1), key, value }))
+  } as const
+}
+
+/** Tastytrade needs a user-selected local build, rather than running Node with no script. */
+export function tastytradeLocalEntryReady(path: string) {
+  const segments = path.trim().replaceAll('\\', '/').split('/')
+  const normalized = segments.join('/')
+  const absolute = /^[A-Za-z]:\//.test(normalized) || (normalized.startsWith('/') && !normalized.startsWith('//'))
+  return absolute && !segments.includes('..') && normalized.endsWith('/dist/index.js') &&
+    !Array.from(normalized).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
 }

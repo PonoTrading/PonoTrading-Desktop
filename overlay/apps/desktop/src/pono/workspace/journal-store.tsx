@@ -12,7 +12,8 @@ type RecordRow = { id: string; revision: number; [field: string]: string | numbe
 type Totals = Record<string, { count: number; gross_pnl?: string; fees?: string; net_pnl?: string; amount?: string }>
 type Listing = { records: RecordRow[]; total: number; totals_by_currency: Totals }
 type ImportCounts = { imported: number; duplicates: number; total: number }
-type ImportPreview = ImportCounts & { preview: true; token: string }
+type ImportPreview = ImportCounts & { preview: true; token?: string; unmapped?: number; sample?: Body[] }
+type NT8 = { namespace: string; zone: string; time_format: string; currency: string; profit_basis: string; fees: string }
 type Reply<T = unknown> = { ok: true; result: T } | { ok: false; error: { code: string; message: string } }
 type ScopedKind = { kind: Kind; scopeGeneration?: number }
 type StoreBridge = {
@@ -20,7 +21,7 @@ type StoreBridge = {
   ponoStoreCreate(input: ScopedKind & { record: Body }): Promise<Reply>
   ponoStoreUpdate(input: ScopedKind & { id: string; revision: number; record: Body }): Promise<Reply>
   ponoStoreDelete(input: ScopedKind & { id: string; revision: number }): Promise<Reply>
-  ponoStoreImport(input: ScopedKind): Promise<Reply<ImportPreview>>
+  ponoStoreImport(input: ScopedKind & { nt8?: NT8 }): Promise<Reply<ImportPreview>>
   ponoStoreConfirmImport(input: ScopedKind & { token: string }): Promise<Reply<ImportCounts>>
   ponoStoreScope?(): Promise<StoreScope>
   ponoStoreSelectScope?(mode: Mode): Promise<StoreScope>
@@ -143,6 +144,40 @@ function RecordForm({
 }
 
 const textField = (row: RecordRow, key: string) => (typeof row[key] === 'string' ? row[key] : '')
+
+function NinjaTraderImport({ locked, pick }: { locked: boolean; pick: (options: NT8) => void }) {
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    const field = (key: string) => String(data.get(key) ?? '').trim()
+    pick({ namespace: field('namespace'), zone: field('zone'), time_format: field('time_format'),
+      currency: field('currency').toUpperCase(), profit_basis: field('profit_basis'), fees: field('fees') })
+  }
+  return (
+    <form className="pono-workbench-store-form" onSubmit={submit}>
+      <p>Use Trade Performance → Trades, not Executions or Orders. Set the report mode to Currency.
+        Use English-US number formatting.</p>
+      <div className="pono-workbench-store-grid">
+        <label>Stable connection label <input name="namespace" maxLength={80} placeholder="e.g. nt8-live" required disabled={locked} /></label>
+        <label>Export time zone <input name="zone" placeholder="e.g. America/New_York" maxLength={80} required disabled={locked} /></label>
+        <label>Export time layout <select name="time_format" required disabled={locked} defaultValue="">
+          <option value="" disabled>Choose layout</option><option value="us-12h">US date, 12-hour time</option>
+          <option value="us-24h">US date, 24-hour time</option><option value="iso">ISO date and time</option>
+        </select></label>
+        <label>Report currency <input name="currency" maxLength={3} placeholder="e.g. USD" required disabled={locked} /></label>
+        <label>Profit column <select name="profit_basis" required disabled={locked} defaultValue="">
+          <option value="" disabled>Confirm from report</option><option value="gross">Before fees</option>
+          <option value="net">After all selected fees</option>
+        </select></label>
+        <label>Fees in export <select name="fees" required disabled={locked} defaultValue="">
+          <option value="" disabled>Confirm from report</option><option value="itemized">Commission plus four fee columns</option>
+          <option value="commission-only">Commission only; no separate fees</option>
+        </select></label>
+      </div>
+      <button className={actionClass} disabled={locked} type="submit">Choose NinjaTrader CSV</button>
+    </form>
+  )
+}
 
 function LocalEntries({
   kind,
@@ -387,6 +422,15 @@ function LocalEntries({
         Preview your CSV before adding entries to this computer. Use a local folder or a folder your computer already
         syncs, such as Google Drive. Export a CSV to get the import column layout.
       </p>
+      {kind === 'journal' && !editor && !remove && !preview && (
+        <details>
+          <summary>Import NinjaTrader 8 Trades</summary>
+          <NinjaTraderImport locked={locked} pick={(nt8) => void run(
+            () => bridge.ponoStoreImport({ ...scopeArgs, nt8 }),
+            (value) => { setPreview(value); return '' }, false
+          )} />
+        </details>
+      )}
       {loading && <p role="status">Loading local entries…</p>}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
@@ -419,15 +463,29 @@ function LocalEntries({
           <p>
             {preview.imported} new entries · {preview.duplicates} duplicate entries that will be skipped.
           </p>
+          {!!preview.unmapped && <p>
+            Preview only: {preview.unmapped} trades have no stable source ID. Supply a Pono Stable Trade ID column
+            from your records, or use the normalized CSV workflow. NinjaTrader report row numbers are not stable IDs.
+          </p>}
+          {!!preview.sample?.length && (
+            <ul aria-label="NinjaTrader sample rows">
+              {preview.sample.map((row, index) => (
+                <li key={index}>{row.symbol} · {row.side} {row.quantity} · {row.timestamp} · {row.currency} {row.net_pnl} net
+                  ({row.fees} fees)</li>
+              ))}
+            </ul>
+          )}
           <div className="pono-workbench-actions">
             <button
               className={actionClass}
               type="button"
-              disabled={locked || !preview.imported}
+              disabled={locked || !preview.imported || !preview.token}
               onClick={() => {
+                const token = preview.token
+                if (!token) return
                 setPreview(null)
                 void run(
-                  () => bridge.ponoStoreConfirmImport({ ...scopeArgs, token: preview.token }),
+                  () => bridge.ponoStoreConfirmImport({ ...scopeArgs, token }),
                   (value) => `Imported ${value.imported}; skipped ${value.duplicates} duplicate entries.`
                 )
               }}

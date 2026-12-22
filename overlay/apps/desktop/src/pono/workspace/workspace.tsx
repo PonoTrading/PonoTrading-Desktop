@@ -11,6 +11,7 @@ import { usePortalShell } from '@/store/shell-variant'
 
 import { ConnectorSetupPanel } from './connector-setup-panel'
 import { FundedFlowConnection } from './fundedflow-connection'
+import { LedgerAnalytics } from './ledger-analytics'
 import { JournalStore } from './journal-store'
 import { LocalLedger } from './local-ledger'
 import { NativeNotebook } from './native-notebook'
@@ -104,6 +105,7 @@ export default function TradingWorkspace() {
   const portal = usePortalShell()
   const priceTool = params.get('view') === 'chart' ? 'chart' : 'check'
   const propView = params.get('view') === 'prop-accounts'
+  const analyticsView = params.get('view') === 'analytics'
   const propHref = `${sectionHref('journal')}&view=prop-accounts`
   const active = sections.find((section) => section.id === params.get('tab'))
   const agentsHref = portal ? PROFILES_ROUTE : AGENTS_ROUTE
@@ -258,11 +260,13 @@ export default function TradingWorkspace() {
               <>
                 <nav className="pono-workbench-actions pono-journal-tabs" aria-label="Journal tools">
                   <Link className="pono-workbench-action" to={sectionHref('journal')}
-                    aria-current={!propView ? 'page' : undefined}>Journal &amp; ledger</Link>
+                    aria-current={!propView && !analyticsView ? 'page' : undefined}>Journal &amp; ledger</Link>
                   <Link className="pono-workbench-action" to={propHref}
                     aria-current={propView ? 'page' : undefined}>Prop accounts</Link>
+                  <Link className="pono-workbench-action" to={`${sectionHref('journal')}&view=analytics`}
+                    aria-current={analyticsView ? 'page' : undefined}>Analytics</Link>
                 </nav>
-                {propView ? <PropAccounts /> : (
+                {propView ? <PropAccounts /> : analyticsView ? <LedgerAnalytics /> : (
                   <>
                     <p>Local entries do not sync online or go to a model automatically.</p>
                     <JournalStore />

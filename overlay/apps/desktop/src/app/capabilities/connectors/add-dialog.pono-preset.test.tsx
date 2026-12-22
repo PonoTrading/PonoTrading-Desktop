@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
 
 import { connectorSetupDraft } from '@/pono/workspace/connector-setup-data'
 
@@ -26,6 +26,7 @@ vi.mock('./add-server-form', () => ({
 }))
 vi.mock('./data/rpc', () => ({ setMcpBearerToken: vi.fn() }))
 
+afterEach(cleanup)
 it('opens a preset URL and OAuth draft without saving unless the user presses Save', () => {
   const addServerEntry = vi.fn().mockResolvedValue(false)
   const controller = { servers: {}, addServerEntry } as unknown as AddServerDialogProps['controller']
@@ -37,4 +38,17 @@ it('opens a preset URL and OAuth draft without saving unless the user presses Sa
     url: 'https://mcp.tradingview.com/mcp',
     auth: 'oauth'
   })
+})
+
+it('cannot save tastytrade until the user supplies the local build path', () => {
+  const addServerEntry = vi.fn().mockResolvedValue(false)
+  const controller = { servers: {}, addServerEntry } as unknown as AddServerDialogProps['controller']
+  const { getByRole, unmount } = render(<AddServerDialog controller={controller} initialDraft={connectorSetupDraft('tastytrade')} onOpenChange={vi.fn()} open profile="local" />)
+  // A provider setup draft is inert before Save, and an empty Node target cannot be saved.
+  const save = getByRole('button', { name: 'Save' })
+  if (!(save instanceof HTMLButtonElement)) throw new Error('Expected a Save button')
+  expect(save.disabled).toBe(true)
+  fireEvent.click(save)
+  expect(addServerEntry).not.toHaveBeenCalled()
+  unmount()
 })

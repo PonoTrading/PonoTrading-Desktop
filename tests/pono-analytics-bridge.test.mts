@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { registerPonoStoreIpc } from '../overlay/apps/desktop/electron/pono-store-bridge.ts'
+import { analyticsWire } from '../overlay/apps/desktop/electron/pono-analytics-wire.ts'
+
+test('analytics output schema drops unknown fields and rejects numeric floats for money', () => {
+  const row = { currency: 'USD', count: 2, income: '10', expenses: '1', net: '9', secret: '/private' }
+  const result = { version: 1, mode: 'ledger', totals: [row], by_date: [], by_category: [] }
+  const sanitized = analyticsWire('expense', result)
+  assert.ok(sanitized)
+  assert.equal((sanitized.totals as Record<string, unknown>[])[0].secret, undefined)
+  assert.equal(analyticsWire('expense', { ...result, totals: [{ ...row, expenses: 1 }] }), null)
+})
+
+test('native scoped analytics reads actual CLI output and rejects stale or cross-frame requests', async () => {
+  const python = spawnSync(process.env.PONO_TEST_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
+    ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).stdout.trim()
+  const work = await mkdtemp(path.join(os.tmpdir(), 'pono-analytics-'))
+  try {
+    const handlers = new Map<string, Function>()
+    const url = 'file:///desktop/dist/index.html'
+    const frame = { url }
+    const owner = { sender: Object.assign(new EventEmitter(), { mainFrame: frame }), senderFrame: frame }
+    let profile = { profile: 'default', profileGeneration: 0 }
+    const invalidate = registerPonoStoreIpc({ handle: (name, handler) => { handlers.set(name, handler) } }, {
+      expectedUrl: () => url, isWindowTrusted: e => e.sender === owner.sender,
+      getIdentity: () => null, getProfile: () => profile, notifySelectionChange: () => {},
+      script: () => fileURLToPath(new URL('../overlay/skills/finance/pono-ledger/scripts/ledger_store.py', import.meta.url)),
+      dataRoot: () => path.join(work, 'store'), runtime: async () => ({ python }),
+      importPick: async () => null, exportPick: async () => null
+    })
+    const scope = () => handlers.get('hermes:pono-store:scope')!(owner).generation
+    const call = (method: string, args = {}, sender = owner) =>
+      handlers.get('hermes:pono-store:' + method)!(sender, { kind: 'journal', scopeGeneration: scope(), ...args })
+    assert.equal((await call('analytics', { path: work })).error.code, 'invalid-options')
+    assert.equal((await call('analytics', {}, { ...owner, senderFrame: { url } })).error.code, 'not-allowed')
+    assert.equal((await call('analytics', { scopeGeneration: scope() + 1 })).error.code, 'scope-changed')
+    assert.equal((await call('create', { record: {
+      timestamp: '2026-01-05T15:00:00Z', symbol: 'MNQ', side: 'long', quantity: '1',
+      gross_pnl: '10.1', fees: '0.3', currency: 'USD', account: 'Synthetic'
+    } })).ok, true)
+    const response = await call('analytics')
+    assert.equal(response.ok, true, JSON.stringify(response))
+    assert.equal(response.result.groups[0].net_pnl, '9.8')
+    assert.equal(response.result.groups[0].profit_factor, null)
+    assert.equal(response.result.groups[0].notes, undefined)
+    profile = { profile: 'other', profileGeneration: 1 }
+    invalidate('profile')
+    assert.deepEqual((await call('analytics')).result.groups, [])
+  } finally { await rm(work, { recursive: true, force: true }) }
+})

@@ -250,3 +250,45 @@ test('real local store CRUD stays separated by account and app profile', { skip:
     await rm(work, { force: true, recursive: true })
   }
 })
+
+test('NinjaTrader native preview is picker-owned, scope-bound and commits only mapped stable identities', async () => {
+  const work = await mkdtemp(path.join(os.tmpdir(), 'pono-nt8-native-'))
+  try {
+    const r = register(work, realScript)
+    const selected = path.join(work, 'synthetic-trades.csv')
+    const header = 'Trade number,Instrument,Account,Market pos.,Qty,Entry price,Exit price,Entry time,Exit time,Profit,Commission'
+    const body = '1,MNQ,SYNTHETIC-A,Long,2,100,102,2026-12-22T09:30:00-05:00,2026-12-22T09:32:00-05:00,6.75,1.25'
+    const nt8 = { namespace: 'synthetic', zone: 'UTC', time_format: 'iso', currency: 'USD',
+      profit_basis: 'net', fees: 'commission-only' }
+    const request = { kind: 'journal', nt8, file: path.join(work, 'renderer-path-rejected.csv') }
+    await writeFile(selected, header + '\n' + body + '\n')
+    r.select(selected)
+    const inspect = await r.call('preview-import', request)
+    assert.equal(inspect.ok, true)
+    assert.equal(inspect.result.unmapped, 1)
+    assert.equal(inspect.result.sample[0].net_pnl, '6.75')
+    assert.equal(inspect.result.token, undefined)
+    assert.ok(!JSON.stringify(inspect).includes('SYNTHETIC-A'))
+    assert.ok(!JSON.stringify(inspect).includes(work))
+    await writeFile(selected, header + ',Pono Stable Trade ID\n' + body + ',stable-a\n')
+    const first = await r.call('preview-import', request)
+    assert.equal(first.ok, true)
+    assert.equal(first.result.imported, 1)
+    assert.ok(first.result.token)
+    const forged = await r.call('confirm-import', { kind: 'journal', token: first.result.token, nt8: { ...nt8, currency: 'CAD' } })
+    assert.equal(forged.ok, false)
+    r.profile('after-preview-switch')
+    const stale = await r.call('confirm-import', { kind: 'journal', token: first.result.token })
+    assert.equal(stale.ok, false)
+    const next = await r.call('preview-import', request)
+    assert.equal(next.ok, true)
+    const done = await r.call('confirm-import', { kind: 'journal', token: next.result.token })
+    assert.equal(done.ok, true)
+    assert.equal(done.result.imported, 1)
+    const current = await r.call('list', { kind: 'journal' })
+    assert.equal(current.result.records[0].net_pnl, '6.75')
+    assert.equal(current.result.records[0].gross_pnl, '8')
+  } finally {
+    await rm(work, { recursive: true, force: true })
+  }
+})

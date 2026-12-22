@@ -155,7 +155,7 @@ module.exports = {
     {
       from: '../../skills/finance/pono-ledger',
       to: 'pono-ledger',
-      filter: ['examples/journal.csv', 'examples/expenses.csv', 'scripts/ledger.py', 'scripts/ledger_store.py']
+      filter: ['examples/journal.csv', 'examples/expenses.csv', 'scripts/ledger.py', 'scripts/ledger_store.py', 'scripts/nt8_trades.py', 'scripts/ledger_analytics.py']
     },
     {
       from: '../../skills/finance/pono-notebooks',

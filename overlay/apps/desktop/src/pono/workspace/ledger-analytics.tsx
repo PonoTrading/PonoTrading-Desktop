@@ -1,0 +1,124 @@
+import { useEffect, useRef, useState } from 'react'
+
+type Kind = 'journal' | 'expenses'
+type Totals = { currency: string; label?: string; count: number; income: string; expenses: string; net: string }
+type Trade = {
+  currency: string; account: string; count: number; wins: number; losses: number; breakeven: number
+  win_rate: string; gross_pnl: string; fees: string; net_pnl: string; gross_expectancy: string; net_expectancy: string
+  profit_factor: string | null; max_drawdown: string; equity_point_count: number; equity: [string, string, string][]
+}
+type Result = { mode: 'trade'; groups: Trade[] } |
+  { mode: 'ledger'; totals: Totals[]; by_date: Totals[]; by_category: Totals[] }
+type Scope = { available: boolean; mode: 'local' | 'member'; generation: number }
+type Bridge = {
+  ponoStoreScope?: () => Promise<Scope>
+  onPonoStoreScopeChanged?: (listener: () => void) => (() => void)
+  ponoStoreAnalytics?: (args: { scopeGeneration: number; kind: Kind }) =>
+    Promise<{ ok: true; result: Result } | { ok: false; error: { message: string } }>
+}
+const action = 'pono-workbench-action'
+
+function TotalsTable({ rows, name }: { rows: Totals[]; name: string }) {
+  return <div className="pono-workbench-table-wrap"><table className="pono-workbench-table">
+    <caption>{name}</caption>
+    <thead><tr><th>Group</th><th>Currency</th><th>Records</th><th>Income</th><th>Expenses</th><th>Net</th></tr></thead>
+    <tbody>{rows.map(row => <tr key={JSON.stringify([row.currency, row.label])}>
+      <td>{row.label ?? 'All dates'}</td><td>{row.currency}</td><td>{row.count}</td><td>{row.income}</td>
+      <td>{row.expenses}</td><td>{row.net}</td>
+    </tr>)}</tbody>
+  </table></div>
+}
+
+export function LedgerAnalytics() {
+  const bridge = window.hermesDesktop as (typeof window.hermesDesktop & Bridge) | undefined
+  const [scope, setScope] = useState<Scope | null>(null)
+  const [result, setResult] = useState<Result | null>(null)
+  const [group, setGroup] = useState(0)
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const epoch = useRef(0)
+  useEffect(() => {
+    let active = true
+    const refresh = () => {
+      const generation = ++epoch.current
+      setResult(null); setGroup(0); setScope(null); setBusy(false); setMessage('')
+      void bridge?.ponoStoreScope?.().then(next => {
+        if (active && epoch.current === generation) setScope(next)
+      }).catch(() => {
+        if (active && epoch.current === generation) setMessage('Could not check the local workspace.')
+      })
+    }
+    const off = bridge?.onPonoStoreScopeChanged?.(refresh)
+    refresh()
+    return () => { active = false; epoch.current++; off?.() }
+  }, [bridge])
+  const run = async (kind: Kind) => {
+    if (!scope?.available || busy || !bridge?.ponoStoreAnalytics) return
+    const generation = ++epoch.current
+    setResult(null); setGroup(0); setBusy(true); setMessage('')
+    try {
+      const response = await bridge.ponoStoreAnalytics({ kind, scopeGeneration: scope.generation })
+      if (generation !== epoch.current) return
+      if (response.ok) setResult(response.result)
+      else setMessage(response.error.message)
+    } catch {
+      if (generation === epoch.current) setMessage('Could not finish the local report.')
+    } finally {
+      if (generation === epoch.current) setBusy(false)
+    }
+  }
+  const trade = result?.mode === 'trade' ? result.groups[group] : null
+  return <section className="pono-workbench-card" aria-label="Local journal and ledger analytics">
+    <h3>Local analytics</h3>
+    <p>Read-only reports from the selected local workspace. No model or upload. Past results do not predict future performance.</p>
+    {!bridge?.ponoStoreAnalytics || !bridge.onPonoStoreScopeChanged || !bridge.ponoStoreScope
+      ? <p>Open the PonoTrading desktop to run local analytics.</p>
+      : <>
+        <p>{scope?.available ? (scope.mode === 'local' ? 'Local profile workspace' : 'Verified Pono member workspace')
+          : scope ? 'Workspace locked. Return to Journal & ledger to select another workspace.' : 'Checking local workspace…'}</p>
+        <div className="pono-workbench-actions">
+          <button type="button" className={action} disabled={busy || !scope?.available}
+            onClick={() => { void run('journal') }}>Analyze closed trades</button>
+          <button type="button" className={action} disabled={busy || !scope?.available}
+            onClick={() => { void run('expenses') }}>Analyze business ledger</button>
+        </div>
+      </>}
+    {busy && <p role="status">Calculating from local records…</p>}
+    {message && <p role="alert">{message}</p>}
+    {result?.mode === 'trade' && (trade ? <>
+      <h4>Closed trade report</h4>
+      <p>Account and currency are separate. Rows with no account label are unassigned, not a verified account history.</p>
+      <label>Account and currency <select value={group} onChange={event => setGroup(Number(event.target.value))}>
+        {result.groups.map((row, index) => <option key={JSON.stringify([row.account, row.currency])} value={index}>
+          {row.account || 'Unassigned'} · {row.currency}
+        </option>)}
+      </select></label>
+      <dl>
+        <dt>Trades</dt><dd>{trade.count} ({trade.wins} wins, {trade.losses} losses, {trade.breakeven} breakeven)</dd>
+        <dt>Net win rate</dt><dd>{(Number(trade.win_rate) * 100).toFixed(2)}%</dd>
+        <dt>Gross P/L / fees / net P/L</dt><dd>{trade.gross_pnl} / {trade.fees} / {trade.net_pnl} {trade.currency}</dd>
+        <dt>Gross / net expectancy per trade</dt><dd>{trade.gross_expectancy} / {trade.net_expectancy} {trade.currency}</dd>
+        <dt>Net profit factor</dt><dd>{trade.profit_factor ?? 'Undefined: no losing trades'}</dd>
+        <dt>Maximum realized drawdown</dt><dd>{trade.max_drawdown} {trade.currency}</dd>
+      </dl>
+      <p>Equity is cumulative net P/L from zero, not an account balance. Trades closed at the same timestamp
+        are grouped; the sequence within that timestamp is unknown. Drawdown uses realized P/L only.</p>
+      <details>
+        <summary>UTC equity history ({trade.equity.length} shown of {trade.equity_point_count} points)</summary>
+        <div className="pono-workbench-table-wrap"><table className="pono-workbench-table">
+          <thead><tr><th>Close (UTC)</th><th>Net equity</th><th>Drawdown</th></tr></thead>
+          <tbody>{trade.equity.map(([time, equity, drawdown]) => <tr key={time}>
+            <td>{time}</td><td>{equity}</td><td>{drawdown}</td>
+          </tr>)}</tbody>
+        </table></div>
+      </details>
+    </> : <p>No closed trades in this workspace.</p>)}
+    {result?.mode === 'ledger' && (result.totals.length ? <>
+      <h4>Business ledger report</h4>
+      <p>Stored dates and categories. Currencies are not converted or combined. Trade P/L is separate.</p>
+      <TotalsTable name="Totals by currency" rows={result.totals} />
+      <details><summary>By category</summary><TotalsTable name="Totals by category" rows={result.by_category} /></details>
+      <details><summary>By date</summary><TotalsTable name="Totals by date" rows={result.by_date} /></details>
+    </> : <p>No income or expenses in this workspace.</p>)}
+  </section>
+}

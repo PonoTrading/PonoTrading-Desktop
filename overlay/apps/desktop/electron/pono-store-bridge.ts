@@ -18,8 +18,10 @@ import {
   sameFile
 } from './pono-bars-bridge.ts'
 
+import { analyticsWire } from './pono-analytics-wire.ts'
+
 type Kind = 'trade' | 'expense' | 'income'
-type Command = 'list' | 'create' | 'update' | 'delete' | 'preview-import' | 'import-csv' | 'export-csv'
+type Command = 'analytics' | 'list' | 'create' | 'update' | 'delete' | 'preview-import' | 'import-csv' | 'export-csv'
 type Identity = { key: string; signedIn: boolean; generation: number }
 type Profile = { profile: string; profileGeneration: number }
 type Mode = 'local' | 'member'
@@ -27,7 +29,7 @@ type Scope = Identity & Profile & { mode: Mode; selectionGeneration: number }
 type Selection = { mode: Mode; generation: number; member?: Identity & Profile }
 type ScopeStatus = { available: boolean; signedIn: boolean; mode: Mode; memberAvailable: boolean; generation: number }
 type Args = Record<string, unknown>
-type Preview = { grant: FileGrant; scope: Scope; kind: Kind }
+type Preview = { grant: FileGrant; scope: Scope; kind: Kind; nt8?: Args }
 type Options = {
   expectedUrl: () => string
   isWindowTrusted: (event: IpcMainInvokeEvent) => boolean
@@ -104,8 +106,25 @@ function integer(value: unknown, min: number, max = 0x7fffffff): value is number
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max
 }
 
+function nt8Options(value: unknown): Args | null {
+  const settings = object(value)
+  if (!settings || Object.keys(settings).length !== 6) return null
+  const { namespace, zone, time_format, currency, profit_basis, fees } = settings
+  if (typeof namespace !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/.test(namespace) ||
+      typeof zone !== 'string' || zone.length > 80 || !/^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)*$/.test(zone) ||
+      typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency) ||
+      !['iso', 'us-12h', 'us-24h'].includes(time_format as string) ||
+      !['gross', 'net'].includes(profit_basis as string) ||
+      !['commission-only', 'itemized'].includes(fees as string)) return null
+  return { namespace, zone, time_format, currency, profit_basis, fees }
+}
+
 function sanitizeResult(command: Command, kind: Kind, result: Args): Analysis {
   const invalid = () => fail('invalid-output', 'The local store returned an unreadable result.')
+  if (command === 'analytics') {
+    const report = analyticsWire(kind, result)
+    return report ? { ok: true, result: report } : invalid()
+  }
   if (command === 'list') {
     if (!Array.isArray(result.records) || result.records.length > 500 || !integer(result.total, 0) ||
         !integer(result.limit, 1, 500) || !integer(result.offset, 0)) return invalid()
@@ -141,8 +160,20 @@ function sanitizeResult(command: Command, kind: Kind, result: Args): Analysis {
     return integer(result.exported, 0) ? { ok: true, result: { exported: result.exported } } : invalid()
   }
   if (!integer(result.imported, 0) || !integer(result.duplicates, 0) || !integer(result.total, 0)) return invalid()
+  const provider: Args = {}
+  if (result.provider === 'nt8-trades') {
+    if (!integer(result.unmapped, 0, 250_000) || !Array.isArray(result.sample) || result.sample.length > 5) return invalid()
+    const sample: Args[] = []
+    const keys = ['timestamp', 'symbol', 'side', 'quantity', 'gross_pnl', 'fees', 'net_pnl', 'currency']
+    for (const value of result.sample) {
+      const row = object(value)
+      if (!row || !keys.every(key => typeof row[key] === 'string' && (row[key] as string).length <= 120)) return invalid()
+      sample.push(onlyFields(row, keys))
+    }
+    Object.assign(provider, { provider: result.provider, unmapped: result.unmapped, sample })
+  }
   return { ok: true, result: {
-    imported: result.imported, duplicates: result.duplicates, total: result.total,
+    ...provider, imported: result.imported, duplicates: result.duplicates, total: result.total,
     ...(command === 'preview-import' ? { preview: true } : {})
   } }
 }
@@ -151,6 +182,7 @@ function classifyFailure(raw: string): Failure {
   // Messages may have account or folder names. None of them cross IPC.
   if (/no such file|could not read|permission denied/i.test(raw)) return fail('file-unavailable', 'The selected CSV or local store was unavailable.')
   if (/conflict|revision|not found|changed/i.test(raw)) return fail('conflict', 'The data changed or a record conflicts. Refresh and try again.')
+  if (/too many analytics groups/i.test(raw)) return fail('analytics-limit', 'This workspace exceeds the bounded analytics report size.')
   if (/already exists|would overwrite/i.test(raw)) return fail('export-exists', 'That CSV already exists. Choose a new filename.')
   return fail('invalid-record', 'Check the required fields, exact decimals, and normalized CSV columns.')
 }
@@ -255,6 +287,9 @@ export function registerPonoStoreIpc(
     const payload = object(raw)
     const kind = domainKind(payload?.kind)
     if (!kind || !payload) return fail('invalid-options', 'Choose Journal, Expenses or Income.')
+    if (command === 'analytics' && (kind === 'income' || Object.keys(payload).some(key => key !== 'kind' && key !== 'scopeGeneration'))) {
+      return fail('invalid-options', 'Choose the local trade journal or business ledger report.')
+    }
     const current = status(event.sender)
     if (payload.scopeGeneration !== current.generation) return stale()
     const scope = currentScope(event.sender)
@@ -262,6 +297,14 @@ export function registerPonoStoreIpc(
 
     const fields = ['--kind=' + kind]
     let input: string | undefined
+    let nt8: Args | undefined
+    if (Object.hasOwn(payload, 'nt8')) {
+      const parsed = nt8Options(payload.nt8)
+      if (command !== 'preview-import' || kind !== 'trade' || !parsed) {
+        return fail('invalid-options', 'Choose the NinjaTrader CSV report settings for Journal preview.')
+      }
+      nt8 = parsed
+    }
     if (command === 'list') {
       const limit = payload.limit ?? 100
       const offset = payload.offset ?? 0
@@ -310,6 +353,7 @@ export function registerPonoStoreIpc(
           return fail('selection-expired', 'Preview the CSV again before importing.')
         }
         inputGrant = preview.grant
+        nt8 = preview.nt8
       }
 
       const runtime = await opts.runtime()
@@ -338,6 +382,7 @@ export function registerPonoStoreIpc(
       if (inputGrant) {
         if (!await unchanged(inputGrant)) return fail('file-changed', 'The CSV changed. Preview it again before importing.')
         fields.push('--file=' + inputGrant.file, '--origin=local')
+        if (nt8) fields.push('--nt8-options=' + JSON.stringify(nt8))
       }
       if (!stillCurrent()) return stale()
 
@@ -347,7 +392,18 @@ export function registerPonoStoreIpc(
       const result = await runLocalJson({
         runtime, script: opts.script(),
         args: ['--data-root=' + dataRoot, '--account-id=' + scope.key, '--workspace-id=' + workspace, command, ...fields],
-        input, signal: controller.signal, ms: 60_000, limit: 4 * 1024 * 1024, failure: classifyFailure,
+        input, signal: controller.signal, ms: 60_000, limit: 4 * 1024 * 1024, failure: (rawError) => {
+          if (nt8 && /Ambiguous or nonexistent NT8 local time/i.test(rawError)) {
+            return fail('invalid-record', 'An entry or exit falls in an ambiguous or missing local hour. Put an explicit UTC offset in that timestamp.')
+          }
+          if (nt8 && /stable trade ID/i.test(rawError)) {
+            return fail('invalid-record', 'Use a distinct stable trade ID per closed segment within each account. Trade number is not a stable ID.')
+          }
+          const classified = classifyFailure(rawError)
+          return nt8 && classified.error.code === 'invalid-record'
+            ? fail('invalid-record', 'Check the NinjaTrader Trades columns, selected time and fee settings, and exact decimal cells.')
+            : classified
+        },
         trustedSiblingImport: true
       })
       if (!stillCurrent()) return stale()
@@ -358,7 +414,10 @@ export function registerPonoStoreIpc(
       if (command === 'preview-import' && inputGrant) {
         if (!await unchanged(inputGrant)) return fail('file-changed', 'The CSV changed. Preview it again before importing.')
         if (!stillCurrent()) return stale()
-        previews.set(event.sender, { grant: inputGrant, scope, kind })
+        if (nt8 && wire.result.unmapped !== 0) {
+          return { ok: true, result: wire.result }
+        }
+        previews.set(event.sender, { grant: inputGrant, scope, kind, nt8 })
         return { ok: true, result: { ...wire.result, token: inputGrant.token } }
       }
       if (destination && stagedCsv) {
@@ -425,6 +484,7 @@ export function registerPonoStoreIpc(
       event.sender.removeListener('destroyed', stop)
     }
   })
+  ipc.handle('hermes:pono-store:analytics', (event, raw) => execute(event, raw, 'analytics'))
   ipc.handle('hermes:pono-store:list', (event, raw) => execute(event, raw, 'list'))
   ipc.handle('hermes:pono-store:create', (event, raw) => execute(event, raw, 'create'))
   ipc.handle('hermes:pono-store:update', (event, raw) => execute(event, raw, 'update'))

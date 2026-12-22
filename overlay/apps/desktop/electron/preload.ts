@@ -73,6 +73,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   ponoStoreScope: () => ipcRenderer.invoke('hermes:pono-store:scope'),
   ponoStoreSelectScope: (mode: unknown) => ipcRenderer.invoke('hermes:pono-store:select-scope', mode),
   ponoPropAccounts: (options: unknown) => ipcRenderer.invoke('hermes:pono-store:prop', options),
+  ponoStoreAnalytics: (options: unknown) => ipcRenderer.invoke('hermes:pono-store:analytics', options),
   ponoStoreList: (options: unknown) => ipcRenderer.invoke('hermes:pono-store:list', options),
   ponoStoreCreate: (options: unknown) => ipcRenderer.invoke('hermes:pono-store:create', options),
   ponoStoreUpdate: (options: unknown) => ipcRenderer.invoke('hermes:pono-store:update', options),

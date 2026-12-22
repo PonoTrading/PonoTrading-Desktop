@@ -370,13 +370,81 @@ def csv_rows(path, kind):
             raise ValueError('CSV has no records')
 
 
-def import_records(db, kind, path, origin, label=''):
-    label = string(label or path.name, 'source label', 160)
-    inserted = duplicates = 0
-    for body, local_id, external, original in csv_rows(path, kind):
+def nt8_rows(path, settings):
+    import nt8_trades as nt8
+
+    options, zone = nt8.config(settings)
+    if path.suffix.lower() != '.csv' or not path.is_file():
+        raise ValueError('Choose a regular .csv file of at most 64 MiB')
+    expected = file_identity(path.stat())
+    if expected[2] > MAX_CSV:
+        raise ValueError('Choose a regular .csv file of at most 64 MiB')
+    count = 0
+    seen = set()
+    with path.open('rb') as raw_file:
+        if file_identity(os.fstat(raw_file.fileno())) != expected:
+            raise ValueError('CSV changed before reading')
+        checksum = nt8.file_sha(raw_file)
+    with path.open(encoding='utf-8-sig', newline='') as input_:
+        if file_identity(os.fstat(input_.fileno())) != expected:
+            raise ValueError('CSV changed before reading')
+        reader = csv.reader(input_, strict=True)
+        keys = [key.strip().casefold() for key in next(reader, ())]
+        if len(set(keys)) != len(keys) or '' in keys:
+            raise ValueError('Duplicate or blank CSV header')
+        has_id = nt8.headers(keys, options)
+        for values in reader:
+            if not values:
+                continue
+            count += 1
+            if count > MAX_ROWS or len(values) != len(keys):
+                raise ValueError('Too many CSV rows or incorrect CSV column count')
+            raw = dict(zip(keys, values))
+            try:
+                body = normalize('trade', nt8.convert(raw, options, zone, money))
+                stable_id = string(raw.get('pono stable trade id', ''), 'Pono stable trade ID', 120, required=has_id)
+                external = nt8.raw_identity(digest, body['account'], options['namespace'], stable_id) if stable_id else ''
+                if external and external in seen:
+                    raise ValueError('Duplicate stable trade ID in the same NinjaTrader account')
+                if external:
+                    seen.add(external)
+            except (ValueError, OverflowError) as err:
+                raise ValueError(f'CSV row {reader.line_num}: {err}') from err
+            metadata = {'provider': 'nt8-trades', 'sha256': checksum, 'line': reader.line_num,
+                        'stable_id': stable_id, 'reported_trade_number': raw.get('trade number', '')[:120],
+                        'raw_entry_time': raw['entry time'][:120], 'raw_exit_time': raw['exit time'][:120],
+                        'raw_profit': raw['profit'][:120], 'raw_commission': raw['commission'][:120],
+                        'raw_fees': {key: raw[key][:120] for key in nt8.ITEMIZED if key in raw},
+                        'settings': options}
+            yield body, None, external, None, metadata
+        if file_identity(os.fstat(input_.fileno())) != expected or file_identity(path.stat()) != expected:
+            raise ValueError('CSV changed while reading; no rows imported')
+        if count == 0:
+            raise ValueError('CSV has no records')
+
+
+def import_records(db, kind, path, origin, label='', nt8=None, preview=False):
+    if nt8 is not None and kind != 'trade':
+        raise ValueError('NT8 import is available only in Journal')
+    label = string('NinjaTrader 8 Trades' if nt8 is not None else label or path.name, 'source label', 160)
+    inserted = duplicates = unmapped = 0
+    sample = []
+    rows = (nt8_rows(path, nt8) if nt8 is not None else
+            ((*row, None) for row in csv_rows(path, kind)))
+    for body, local_id, external, original, provenance in rows:
+        if provenance is not None:
+            if len(sample) < 5:
+                sample.append({**body, 'net_pnl': decimal_string(net(body))})
+            if not external:
+                if not preview:
+                    raise ValueError('Stable trade IDs are required to import NT8; report numbers are not durable')
+                unmapped += 1
+                continue
         fp = digest([kind, body])
         ns = original or {'origin': origin, 'label': label}
-        ext = digest([kind, ns['origin'], ns['label'], external]) if external else None
+        ext = (digest([kind, 'nt8-trades', external]) if re.fullmatch(r'nt8:[0-9a-f]{64}', external) and
+               ns['label'] == 'NinjaTrader 8 Trades' else
+               digest([kind, ns['origin'], ns['label'], external]) if external else None)
         match_id = None
         if local_id:
             prior = db.execute('SELECT id,kind FROM entries WHERE id=?', (local_id,)).fetchone()
@@ -407,12 +475,18 @@ def import_records(db, kind, path, origin, label=''):
             duplicates += 1
             continue
         id_ = local_id or str(uuid.uuid4())
-        insert(db, id_, kind, body, source_record(origin, label, external, original))
+        source = source_record(origin, label, external, original)
+        if provenance is not None:
+            source['provider_provenance'] = provenance
+        insert(db, id_, kind, body, source)
         if ext:
             db.execute('INSERT INTO external_keys VALUES (?,?)', (ext, id_))
         inserted += 1
-    return dict(imported=inserted, duplicates=duplicates,
-                total=db.execute('SELECT COUNT(*) FROM entries WHERE kind=?', (kind,)).fetchone()[0])
+    result = dict(imported=inserted, duplicates=duplicates,
+                  total=db.execute('SELECT COUNT(*) FROM entries WHERE kind=?', (kind,)).fetchone()[0])
+    if nt8 is not None:
+        result.update(provider='nt8-trades', unmapped=unmapped, sample=sample if preview else [])
+    return result
 
 
 def export_records(db, kind, path):
@@ -450,7 +524,7 @@ def main():
     parser.add_argument('--account-id', required=True)
     parser.add_argument('--workspace-id', required=True)
     actions = parser.add_subparsers(dest='command', required=True)
-    for action in ('list', 'create', 'update', 'delete', 'preview-import', 'import-csv', 'export-csv'):
+    for action in ('list', 'analytics', 'create', 'update', 'delete', 'preview-import', 'import-csv', 'export-csv'):
         p = actions.add_parser(action)
         p.add_argument('--kind', choices=KINDS, required=True)
         if action == 'list':
@@ -464,11 +538,16 @@ def main():
         if action in ('import-csv', 'preview-import'):
             p.add_argument('--origin', choices=ORIGINS, required=True)
             p.add_argument('--source-label', default='')
+            p.add_argument('--nt8-options', default='')
     a = parser.parse_args()
     db = None
     try:
         # Validate entry JSON before touching storage.
         body = entry_stdin(a.kind) if a.command in ('create', 'update') else None
+        if a.command == 'analytics':
+            from ledger_analytics import read_report
+            print(stable(read_report(a.data_root, a.account_id, a.workspace_id, a.kind)))
+            return
         db = scoped_db(a.data_root, a.account_id, a.workspace_id)
         if a.command == 'list':
             with transaction(db, write=False):
@@ -478,8 +557,12 @@ def main():
                 output = export_records(db, a.kind, a.file)
         elif a.command in ('import-csv', 'preview-import'):
             preview = a.command == 'preview-import'
+            options = json.loads(a.nt8_options) if a.nt8_options else None
+            if a.nt8_options and not isinstance(options, dict):
+                raise ValueError('NT8 options must be an object')
             with transaction(db, write=True, rollback=preview):
-                output = import_records(db, a.kind, a.file, a.origin, a.source_label)
+                output = import_records(db, a.kind, a.file, a.origin, a.source_label,
+                                        options, preview)
                 if preview:
                     output['preview'] = True
         else:

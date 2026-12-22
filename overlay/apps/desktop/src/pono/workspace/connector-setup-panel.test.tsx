@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { connectorSetupDraft, connectorSetupRoute } from './connector-setup-data'
+import { connectorSetupDraft, connectorSetupRoute, tastytradeLocalEntryReady } from './connector-setup-data'
 import { ConnectorSetupPanel } from './connector-setup-panel'
 
 afterEach(() => {
@@ -30,6 +30,21 @@ describe('ConnectorSetupPanel', () => {
     expect(connectorSetupDraft('webull&url=https://arbitrary.example')).toBeUndefined()
     expect(connectorSetupRoute('ibkr')).toBeNull()
     expect(connectorSetupRoute('__proto__')).toBeNull()
+  })
+
+  it('prepares local MCPs with paper or sandbox defaults and no credential values', () => {
+    const alpaca = connectorSetupDraft('alpaca')
+    expect(alpaca).toMatchObject({ command: 'uvx', transport: 'stdio', args: [{ value: 'alpaca-mcp-server==2.4.1' }] })
+    expect(alpaca).toMatchObject({ env: [{ key: 'ALPACA_PAPER_TRADE', value: 'true' }, { key: 'ALPACA_TOOLSETS' }] })
+    expect(connectorSetupDraft('tastytrade')).toMatchObject({ command: 'node', args: [{ value: '' }],
+      env: [{ key: 'TASTYTRADE_ENV', value: 'sandbox' }, { key: 'TASTYTRADE_READ_ONLY', value: '1' }] })
+    expect(tastytradeLocalEntryReady('/broker/build/dist/index.js')).toBe(true)
+    expect(tastytradeLocalEntryReady(String.raw`C:\Broker Tools\dist\index.js`)).toBe(true)
+    expect(tastytradeLocalEntryReady('../dist/index.js')).toBe(false)
+    expect(tastytradeLocalEntryReady('/tmp/../dist/index.js')).toBe(false)
+    expect(tastytradeLocalEntryReady('//net/dist/index.js')).toBe(false)
+    expect(connectorSetupRoute('alpaca')).toBe('/capabilities?tab=connectors&ponoSetup=alpaca')
+    expect(connectorSetupRoute('tastytrade')).toBe('/capabilities?tab=connectors&ponoSetup=tastytrade')
   })
 
   it('copies exactly the reviewed command without launching configuration', async () => {

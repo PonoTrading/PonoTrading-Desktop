@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import type { ProfileScope } from '@/hermes'
 import { useI18n } from '@/i18n'
+import { tastytradeLocalEntryReady } from '@/pono/workspace/connector-setup-data'
 import { notifyError } from '@/store/notifications'
 
 import { McpJsonEditor } from '../mcp/mcp-editor'
@@ -30,6 +31,11 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
 
   const name = draft.name.trim()
   const nameTaken = name !== '' && name in controller.servers
+  const tastyPreset = initialDraft?.name === 'pono-tastytrade'
+  const localPreset = initialDraft?.transport === 'stdio'
+  const missingLocalEntry = tastyPreset && draft.transport === 'stdio' &&
+    !tastytradeLocalEntryReady(draft.args[0]?.value ?? '')
+  const canSave = !saving && !nameTaken && !missingLocalEntry && isDraftComplete(draft) && !controller.profilePending
 
   const discardRawDraft = () => {
     if (controller.dirty) {
@@ -55,6 +61,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
   }
 
   const save = async () => {
+    if (!canSave) return
     setSaving(true)
 
     try {
@@ -95,6 +102,14 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
           </div>
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            {localPreset && (
+              <p role="note">
+                Opening this draft does not install or start anything. Saving tells Hermes to probe this server;
+                for Alpaca, uvx may fetch the pinned package. Review before saving.
+                {tastyPreset && ' Enter the absolute path to dist/index.js from your official tastytrade build in the first argument.'}
+                {' Use environment-variable passthrough for any provider credentials, not pasted secret values.'}
+              </p>
+            )}
             <AddServerForm draft={draft} nameTaken={nameTaken} onChange={setDraft} />
           </div>
         )}
@@ -111,7 +126,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
               </Button>
               <Button
                 className="ml-auto"
-                disabled={saving || nameTaken || !isDraftComplete(draft) || controller.profilePending}
+                disabled={!canSave}
                 loading={saving}
                 onClick={() => void save()}
                 size="sm"

@@ -182,4 +182,40 @@ describe('Native Journal and Business Ledger', () => {
     expect(await screen.findByText('No local entries yet.')).toBeTruthy()
     expect(bridge.ponoStoreList).toHaveBeenLastCalledWith({ kind: 'journal', limit: 25, offset: 0, scopeGeneration: 4 })
   })
+
+  it('previews unmapped NinjaTrader trades in Journal without enabling import', async () => {
+    const bridge = mockBridge()
+    vi.stubGlobal('hermesDesktop', bridge)
+    bridge.ponoStoreImport.mockResolvedValue(
+      ok({ imported: 0, duplicates: 0, total: 0, preview: true, unmapped: 1, sample: [] })
+    )
+    render(<JournalStore />)
+    await screen.findByText('MNQ')
+    fireEvent.click(screen.getByText('Import NinjaTrader 8 Trades'))
+    for (const [label, value] of [
+      ['Stable connection label', 'demo'],
+      ['Export time zone', 'UTC'],
+      ['Export time layout', 'iso'],
+      ['Report currency', 'USD'],
+      ['Profit column', 'net'],
+      ['Fees in export', 'commission-only']
+    ]) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } })
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Choose NinjaTrader CSV' }))
+    await screen.findByText(/Preview only:.*no stable source ID/)
+    expect((screen.getByRole('button', { name: 'Add CSV entries' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(bridge.ponoStoreConfirmImport).not.toHaveBeenCalled()
+    expect(bridge.ponoStoreImport).toHaveBeenCalledWith({
+      kind: 'journal',
+      nt8: {
+        namespace: 'demo',
+        zone: 'UTC',
+        time_format: 'iso',
+        currency: 'USD',
+        profit_basis: 'net',
+        fees: 'commission-only'
+      }
+    })
+  })
 })
