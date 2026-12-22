@@ -11,6 +11,52 @@ URL = 'https://codeload.github.com/NousResearch/hermes-agent/tar.gz/refs/tags/v1
 SHA = 'e3f586ad2fa3fb701b945c900c15c2d78db439b18492da530fc31dff209e4098'
 
 
+def configure_renderer_sources(output):
+    # The assembled tree lives under /build/, which the outer repository
+    # ignores. Tailwind automatic detection otherwise silently drops utility
+    # CSS (including the fixed positioning of Windows caption controls).
+    styles = output / 'apps' / 'desktop' / 'src' / 'styles.css'
+    css = styles.read_bytes()
+    anchor = b"@import 'tailwindcss';"
+    if css.count(anchor) != 1:
+        raise ValueError('Unexpected Tailwind entry in the upstream desktop stylesheet.')
+    sources = b"\n@source './**/*.{tsx,ts,jsx,js,html}';\n@source '../index.html';"
+    styles.write_bytes(css.replace(anchor, anchor + sources))
+
+
+
+_GATEWAY_PRESENTATION_REPLACEMENTS = {
+    'hermes_cli/gateway.py': (
+        ('Hermes Gateway Starting...                 │', 'PonoTrading Gateway Starting...            │'),
+    ),
+    'hermes_cli/gateway_windows.py': (
+        (
+            'Hermes Agent Gateway - Messaging Platform Integration',
+            'PonoTrading Gateway - Messaging Platform Integration',
+        ),
+        ('Launched elevated Hermes gateway install prompt.', 'Launched elevated PonoTrading Gateway install prompt.'),
+        ('Launched elevated Hermes gateway uninstall prompt.', 'Launched elevated PonoTrading Gateway uninstall prompt.'),
+    ),
+}
+
+
+def configure_gateway_presentation(output):
+    # Change only four display strings in the verified upstream sources. Keep
+    # all scheduled task names, Startup paths, service labels, and commands.
+    prepared = []
+    for relative, replacements in _GATEWAY_PRESENTATION_REPLACEMENTS.items():
+        target = output / relative
+        data = target.read_bytes()
+        for old, new in replacements:
+            original = old.encode('utf-8')
+            if data.count(original) != 1:
+                raise ValueError(f'Unexpected gateway display label in {relative}. Review pinned upstream.')
+            data = data.replace(original, new.encode('utf-8'), 1)
+        prepared.append((target, data))
+    for target, data in prepared:
+        target.write_bytes(data)
+
+
 def assemble(archive, output):
     if output.exists():
         raise SystemExit('Choose a new --output directory to preserve local changes.')
@@ -34,6 +80,8 @@ def assemble(archive, output):
                     shutil.copyfileobj(src, dst)
                 dest.chmod(0o755 if item.mode & 0o111 else 0o644)
     shutil.copytree(ROOT/'overlay', output, dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
+    configure_renderer_sources(output)
+    configure_gateway_presentation(output)
     print('Development tree ready at', output)
 
 

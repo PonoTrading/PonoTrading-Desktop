@@ -4,6 +4,7 @@ import './styles.css'
 import './app/redesign/tokens/index.css'
 import './pono/brand.css'
 import { PonoAccount } from './pono/account'
+import { registerTradingWorkspace } from './pono/workspace/register'
 // Install the loopback browser host before any store/App modules evaluate.
 // Electron preload remains authoritative when its bridge already exists.
 import './lib/browser-desktop-bridge-install'
@@ -103,7 +104,7 @@ if (import.meta.env.MODE !== 'production' || import.meta.env.VITE_PERF_PROBE ===
 const winParam = new URLSearchParams(window.location.search).get('win')
 
 if (winParam === 'hud') {
-  document.title = 'Hermes HUD'
+  document.title = 'PonoTrading HUD'
 }
 
 // Each transparent root used to force its host layers see-through when it
@@ -131,6 +132,7 @@ if (winParam === 'overlay') {
   // main window's visibility state to :root so decorative infinite
   // animations stop producing frames when nobody can see them.
   installRendererAnimationPauseState()
+  registerTradingWorkspace()
 
   createRoot(document.getElementById('root')!).render(
     <StrictMode>

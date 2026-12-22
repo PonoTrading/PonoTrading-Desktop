@@ -1,0 +1,294 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { chartOptions, registerPonoChartIpc } from '../overlay/apps/desktop/electron/pono-chart-bridge.ts'
+
+const probe = spawnSync(process.env.PONO_TEST_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
+  ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' })
+const python = probe.stdout?.trim() || ''
+assert.ok(path.isAbsolute(python), 'Set PONO_TEST_PYTHON to a Python 3.11+ runtime')
+const skillDir = fileURLToPath(new URL('../overlay/skills/finance/pono-bars', import.meta.url))
+const doc = 'file:///desktop/dist/index.html'
+const frame = { url: doc + '#/trading' }
+const opts = {
+  symbol: 'MNQ', source: 'My historical export', seconds: 60,
+  start: '2025-06-03T13:30:00Z', end: '2025-06-03T13:32:00Z', limit: 2
+}
+
+function client(ownFrame = frame) {
+  return { sender: Object.assign(new EventEmitter(), { mainFrame: frame }), senderFrame: ownFrame }
+}
+
+function fixture(dir: string, file: string) {
+  const handlers = new Map<string, Function>()
+  const owner = client()
+  const secondary = client()
+  let nextPick = file
+  let picks = 0
+  const progress: string[] = []
+  let onProgress = (_state: string) => undefined
+  let beforePickerReturns = () => undefined
+  const invalidate = registerPonoChartIpc({ handle: (name, handler) => { handlers.set(name, handler) } }, {
+    expectedUrl: () => doc,
+    isWindowTrusted: event => event.sender === owner.sender || event.sender === secondary.sender,
+    pick: async () => { picks++; beforePickerReturns(); return nextPick },
+    skillDir: () => dir,
+    runtime: async () => ({ python }),
+    onProgress: (_owner, state) => { progress.push(state); onProgress(state) }
+  })
+  return {
+    call: (name: string, options?: unknown, event = owner) =>
+      handlers.get('hermes:pono-chart:' + name)!(event, options),
+    setPick: (next: string) => { nextPick = next },
+    beforePick: (callback: () => void) => { beforePickerReturns = callback },
+    picks: () => picks, owner, secondary, invalidate, progress, afterProgress: (fn: typeof onProgress) => { onProgress = fn }
+  }
+}
+
+const mockScript = String.raw`
+import argparse, json
+from pathlib import Path
+p = argparse.ArgumentParser()
+p.add_argument("file", type=Path)
+for field in ("symbol","source","start","end","seconds","aggregate-seconds","limit"):
+    p.add_argument("--"+field)
+a = p.parse_args()
+assert a.file.exists() and a.file.suffix in ('.csv','.parquet')
+counter = Path(__file__).with_suffix(".count")
+with counter.open("a",encoding="utf-8") as f:
+    f.write("run\n")
+row = dict(timestamp="2025-06-03T13:30:00+00:00",open=100,high=101,low=99,close=100,volume=20,observed_count=1,expected_count=1,complete=True,private_file=str(a.file))
+print(json.dumps(dict(symbol=a.symbol, source=a.source, start=a.start, end_exclusive=a.end,
+    base_seconds=int(a.seconds), bucket_seconds=int(a.aggregate_seconds or a.seconds), bars=[row],
+    coverage=dict(status="incomplete",expected_count=2,observed_count=1,missing_count=1),next_start=None,
+    private_file=str(a.file))))
+`
+
+test('validate chart arguments and restrict the child argv', () => {
+  const token = 'eddc1356-4d78-4582-b4c3-ceed1100b51f'
+  const valid = { ...opts, token }
+  assert.ok(chartOptions(valid))
+  for (const symbol of ['@NQ', '^GSPC', '$SPX', '日経225', '--help']) {
+    const params = chartOptions({ ...valid, symbol, source: '# Local data (東京)' })
+    assert.ok(params?.args.includes('--symbol=' + symbol))
+    assert.ok(params?.args.includes('--source=# Local data (東京)'))
+  }
+  assert.equal(chartOptions({ ...valid, source: undefined })?.source, 'local file')
+  for (const invalid of [
+    { limit: 2001 }, { start: '2025-06-03T13:30:00' }, { seconds: '60' },
+    { symbol: '@NQ\nnext' }, { symbol: 'X\u0000' }, { source: 'A\u2028B' },
+    { source: 'A\u0085B' }, { source: 'A\u202eB' }, { symbol: 'x'.repeat(97) },
+    { source: 'x'.repeat(81) }, { aggregateSeconds: 90 }, { end: opts.start }
+  ]) assert.equal(chartOptions({ ...valid, ...invalid }), null)
+  assert.equal(chartOptions({ ...valid, file: '/not-selected', command: 'exec' })?.args.some(arg => arg.includes('not-selected')), false)
+})
+
+test('native grant, exact-input cache, explicit reload, cross-window and auth invalidation', async () => {
+  const work = await mkdtemp(path.join(os.tmpdir(), 'pono-chart-test-'))
+  try {
+    const scripts = path.join(work, 'scripts')
+    await mkdir(scripts)
+    await writeFile(path.join(scripts, 'chart_window.py'), mockScript)
+    const source = path.join(work, 'synthetic.csv')
+    await writeFile(source, 'synthetic')
+    const u = fixture(work, source)
+    const subframe = { ...u.owner, senderFrame: { url: doc } }
+    assert.equal((await u.call('pick', undefined, subframe)).error.code, 'not-allowed')
+    assert.equal(u.picks(), 0)
+    const picked = await u.call('pick')
+    const params = { ...opts, token: picked.selection.token }
+    assert.equal(picked.selection.name, 'synthetic.csv')
+    assert.equal(picked.selection.format, 'csv')
+    assert.equal((await u.call('window', params, u.secondary)).error.code, 'selection-expired')
+    const report = await u.call('window', params)
+    assert.equal(report.ok, true, JSON.stringify(report))
+    assert.equal(report.result.bars[0].timestamp, '2025-06-03T13:30:00+00:00')
+    assert.equal(report.result.coverage.missing_count, 1)
+    assert.ok(!JSON.stringify(report).includes(work))
+    assert.deepEqual(await u.call('window', params), report)
+    const count = path.join(scripts, 'chart_window.count')
+    assert.equal(await readFile(count, 'utf8'), 'run\n')
+    await writeFile(source, 'altered source with a different byte size')
+    assert.equal((await u.call('window', params)).error.code, 'file-changed')
+    const reloaded = await u.call('reload', { token: picked.selection.token, file: '/untrusted' })
+    assert.notEqual(reloaded.selection.token, picked.selection.token)
+    assert.equal(u.picks(), 1)
+    assert.equal((await u.call('window', params)).error.code, 'selection-expired')
+    const fresh = { ...params, token: reloaded.selection.token }
+    assert.equal((await u.call('window', fresh)).ok, true)
+    assert.equal(await readFile(count, 'utf8'), 'run\nrun\n')
+    u.invalidate()
+    assert.equal((await u.call('window', fresh)).error.code, 'selection-expired')
+    assert.equal((await u.call('reload', fresh)).error.code, 'selection-expired')
+    const txt = path.join(work, 'unmapped.txt')
+    await writeFile(txt, 'not normalized')
+    u.setPick(txt)
+    assert.equal((await u.call('pick')).error.code, 'invalid-file')
+    u.setPick(source)
+    u.beforePick(u.invalidate)
+    assert.equal((await u.call('pick')).error.code, 'selection-expired')
+  } finally {
+    await rm(work, { force: true, recursive: true })
+  }
+})
+
+test('real normalized fixture returns two exact historical chart bars', {
+  skip: !existsSync(path.join(skillDir, 'scripts', 'chart_window.py'))
+}, async () => {
+  const u = fixture(skillDir, path.join(skillDir, 'example.csv'))
+  const picked = await u.call('pick')
+  const report = await u.call('window', { ...opts, token: picked.selection.token })
+  assert.equal(report.ok, true, JSON.stringify(report))
+  assert.equal(report.result.bars.length, 2)
+  assert.equal(report.result.bars[0].open, 100)
+  assert.equal(report.result.bars[1].close, 101)
+  assert.equal(report.result.coverage.status, 'complete')
+})
+
+const indexMock = String.raw`
+import argparse, json
+from pathlib import Path
+p = argparse.ArgumentParser()
+p.add_argument("verb")
+p.add_argument("file", type=Path)
+p.add_argument("--index",type=Path)
+for field in ("symbol","start","end","seconds","aggregate-seconds","limit"):
+    p.add_argument("--"+field)
+a=p.parse_args()
+assert a.file.is_file()
+log=Path(__file__).with_suffix(".calls")
+with log.open("a",encoding="utf-8") as f:
+    f.write(a.verb+" "+str(a.index)+"\n")
+if a.verb=="build":
+    a.index.write_text("fake private index",encoding="utf-8")
+    print(json.dumps(dict(mode="indexed",state="ready",symbol=None,source="local file",base_seconds=None,
+        count=2,duplicates=0,first="2025-06-03T13:30:00+00:00",last="2025-06-03T13:31:00+00:00",
+        interval_evidence=dict(min_positive_seconds=60,gcd_seconds=60,uniform_delta=True,count_deltas=1),private_path=str(a.index))))
+else:
+    assert a.index.is_file()
+    assert a.symbol=="MNQ" and a.seconds=="60"
+    print(json.dumps(dict(mode="indexed",symbol=a.symbol,source="local file",start=a.start,end_exclusive=a.end,
+        base_seconds=60,bucket_seconds=60,bars=[],coverage=dict(status="incomplete",expected_count=2,observed_count=0,missing_count=2),next_start=None,
+        private_path=str(a.index))))
+`
+
+test('inspect and page query reuse only the private index for this grant, and remove it on invalidation', async () => {
+  const work = await mkdtemp(path.join(os.tmpdir(), 'pono-chart-index-test-'))
+  try {
+    const scripts = path.join(work, 'scripts')
+    await mkdir(scripts)
+    await writeFile(path.join(scripts, 'chart_index.py'), indexMock)
+    const source = path.join(work, 'synthetic.csv')
+    await writeFile(source, 'synthetic')
+    const u = fixture(work, source)
+    const picked = await u.call('pick')
+    const request = { ...opts, token: picked.selection.token }
+    const manifest = await u.call('inspect', { token: request.token, index: '/renderer-must-not-set-index' })
+    assert.equal(manifest.ok, true, JSON.stringify(manifest))
+    assert.equal(manifest.result.symbol, null)
+    assert.equal(manifest.result.base_seconds, null)
+    assert.equal(manifest.result.interval_evidence.min_positive_seconds, 60)
+    assert.equal(manifest.result.private_path, undefined)
+    const again = await u.call('inspect', { token: request.token })
+    assert.deepEqual(again, manifest)
+    const report = await u.call('window', request)
+    assert.equal(report.ok, true, JSON.stringify(report))
+    assert.equal(report.result.mode, 'indexed')
+    assert.equal(report.result.source, request.source)
+    assert.equal(report.result.private_path, undefined)
+    const log = await readFile(path.join(scripts, 'chart_index.calls'), 'utf8')
+    const calls = log.trim().split('\n')
+    assert.equal(calls.length, 2)
+    assert.ok(calls[0].startsWith('build '))
+    const index = calls[0].slice(6)
+    assert.equal(calls[1], 'query ' + index)
+    assert.ok(existsSync(index))
+    assert.deepEqual(u.progress, ['indexing','idle','idle','loading','idle'])
+    u.invalidate()
+    for (let attempts = 0; attempts < 30 && existsSync(index); attempts++) {
+      await new Promise(resolve => setTimeout(resolve, 30))
+    }
+    assert.ok(!existsSync(index))
+    assert.equal((await u.call('inspect', { token: request.token })).error.code, 'selection-expired')
+  } finally {
+    await rm(work, { force: true, recursive: true })
+  }
+})
+
+test('real indexed inspect, recent and adjacent history reuse one normalized import', {
+  skip: !existsSync(path.join(skillDir, 'scripts', 'chart_index.py'))
+}, async (t) => {
+  const work = await mkdtemp(path.join(os.tmpdir(), 'pono-chart-index-real-'))
+  const source = path.join(work, 'synthetic-100k.csv')
+  const starts = Date.parse('2025-01-02T14:30:00Z')
+  const csv = ['time,open,high,low,close,volume,symbol']
+  for (let i = 99_999; i >= 0; i--) {
+    csv.push(new Date(starts + i * 60_000).toISOString() + ',100,101,99,100,20,@NQ')
+  }
+  await writeFile(source, csv.join('\n') + '\n')
+  const u = fixture(skillDir, source)
+  try {
+    const picked = await u.call('pick')
+    const token = picked.selection.token
+    let time = performance.now()
+    const metadata = await u.call('inspect', { token })
+    const building = performance.now() - time
+    assert.equal(metadata.ok, true, JSON.stringify(metadata))
+    assert.equal(metadata.result.count, 100_000)
+    assert.equal(metadata.result.symbol, '@NQ')
+    assert.equal(metadata.result.base_seconds, null)
+    assert.equal(metadata.result.interval_evidence.gcd_seconds, 60)
+    const end = new Date(starts + 100_000 * 60_000).toISOString()
+    const recent = new Date(starts + 97_600 * 60_000).toISOString()
+    const params = { ...opts, token, symbol: '@NQ', source: '# Local (東京)', limit: 1200, start: recent, end }
+    time = performance.now()
+    const latest = await u.call('window', params)
+    const firstPage = performance.now() - time
+    assert.equal(latest.ok, true, JSON.stringify(latest))
+    assert.equal(latest.result.mode, 'indexed')
+    assert.equal(latest.result.symbol, '@NQ')
+    assert.equal(latest.result.source, '# Local (東京)')
+    assert.equal(latest.result.bars.length, 1200)
+    time = performance.now()
+    const second = await u.call('window', { ...params, start: latest.result.next_start })
+    const secondPage = performance.now() - time
+    assert.equal(second.ok, true, JSON.stringify(second))
+    assert.equal(second.result.bars.length, 1200)
+    assert.equal(second.result.next_start, null)
+    assert.equal(u.progress.filter(state => state === 'indexing').length, 1)
+    const tmp = path.join(work, 'owned-test-temp')
+    await mkdir(tmp)
+    const originals = ['TMP', 'TEMP', 'TMPDIR'].map(key => [key, process.env[key]] as const)
+    for (const [key] of originals) process.env[key] = tmp
+    const cancellable = fixture(skillDir, source)
+    try {
+      const selection = await cancellable.call('pick')
+      let requestCancel: Promise<boolean> | undefined
+      cancellable.afterProgress(state => {
+        if (state === 'indexing') requestCancel = new Promise(resolve =>
+          setTimeout(async () => resolve(await cancellable.call('cancel')), 35))
+      })
+      const outcome = await cancellable.call('inspect', { token: selection.selection.token })
+      assert.equal(await requestCancel, true)
+      assert.equal(outcome.error.code, 'cancelled')
+      assert.deepEqual(await readdir(tmp), [])
+    } finally {
+      cancellable.invalidate()
+      for (const [key, value] of originals) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+    t.diagnostic('100k reversed CSV: build ' + building.toFixed(0) + 'ms, page 1 ' + firstPage.toFixed(0) + 'ms, page 2 ' + secondPage.toFixed(0) + 'ms')
+  } finally {
+    u.invalidate()
+    await rm(work, { force: true, recursive: true })
+  }
+})

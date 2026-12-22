@@ -86,6 +86,8 @@ jobs:
         run: |
           uv run --no-project --python 3.14 python -m unittest discover -s tests
           uv run --no-project --python 3.14 python -m unittest discover -s overlay/tests/skills -p "test_pono*.py"
+      - name: Verify local desktop compute bridge
+        run: node --experimental-strip-types --test tests/pono-bars-bridge.test.mts tests/pono-research-bridge.test.mts tests/pono-fundedflow.test.mts tests/pono-fundedflow-ipc.test.mts tests/pono-presentation.test.mjs
       - uses: actions/download-artifact@v4
         with:
           name: verified-upstream
@@ -100,3 +102,6 @@ jobs:
       - if: runner.os == 'Linux'
         working-directory: build/desktop
         run: xvfb-run -a bash Start-PonoTrading.sh --smoke
+      - name: Verify Trading workspace components
+        working-directory: build/desktop/apps/desktop
+        run: pnpm exec vitest run --project ui src/pono/workspace/workspace.test.tsx

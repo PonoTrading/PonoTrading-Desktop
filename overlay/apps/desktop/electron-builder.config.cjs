@@ -147,6 +147,21 @@ module.exports = {
     : {}),
   extraResources: [
     {
+      from: '../../skills/finance/pono-bars',
+      to: 'pono-bars',
+      filter: ['example.csv', 'scripts/bars.py', 'scripts/import_vendor_bars.py', 'scripts/chart_window.py', 'scripts/chart_index.py']
+    },
+    {
+      from: '../../skills/finance/pono-ledger',
+      to: 'pono-ledger',
+      filter: ['examples/journal.csv', 'examples/expenses.csv', 'scripts/ledger.py', 'scripts/ledger_store.py']
+    },
+    {
+      from: '../../skills/finance/pono-notebooks',
+      to: 'pono-notebooks',
+      filter: ['scripts/workbench.py', 'templates/market-research.ipynb', 'templates/synthetic.csv', 'templates/requirements.txt', 'templates/START-HERE.md']
+    },
+    {
       from: 'build/install-stamp.json',
       to: 'install-stamp.json'
     },

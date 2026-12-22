@@ -31,6 +31,49 @@ const localSkin = ipcRenderer.sendSync('hermes:skin:local')
 const uiPreferencesSnapshot = ipcRenderer.sendSync('hermes:ui-preferences:snapshot')
 
 contextBridge.exposeInMainWorld('hermesDesktop', {
+  ponoFundedFlowStatus: () => ipcRenderer.invoke('hermes:pono-fundedflow:status'),
+  ponoFundedFlowConnect: (key: unknown) => ipcRenderer.invoke('hermes:pono-fundedflow:connect', key),
+  ponoFundedFlowRead: (view: unknown, range: unknown) => ipcRenderer.invoke('hermes:pono-fundedflow:read', view, range),
+  ponoFundedFlowDisconnect: () => ipcRenderer.invoke('hermes:pono-fundedflow:disconnect'),
+  ponoBarsPick: () => ipcRenderer.invoke('hermes:pono-bars:pick'),
+  ponoBarsExample: () => ipcRenderer.invoke('hermes:pono-bars:example'),
+  ponoBarsAnalyze: (options: unknown) => ipcRenderer.invoke('hermes:pono-bars:analyze', options),
+  ponoBarsCancel: () => ipcRenderer.invoke('hermes:pono-bars:cancel'),
+  ponoChartPick: () => ipcRenderer.invoke('hermes:pono-chart:pick'),
+  ponoChartInspect: (options: unknown) => ipcRenderer.invoke('hermes:pono-chart:inspect', options),
+  ponoChartWindow: (options: unknown) => ipcRenderer.invoke('hermes:pono-chart:window', options),
+  ponoChartReload: (options: unknown) => ipcRenderer.invoke('hermes:pono-chart:reload', options),
+  ponoChartCancel: () => ipcRenderer.invoke('hermes:pono-chart:cancel'),
+  onPonoChartProgress: (callback: (state: 'indexing' | 'loading' | 'idle') => void) => {
+    const listener = (_event: unknown, state: 'indexing' | 'loading' | 'idle') => callback(state)
+    ipcRenderer.on('hermes:pono-chart:progress', listener)
+    return () => ipcRenderer.removeListener('hermes:pono-chart:progress', listener)
+  },
+  onPonoChartInvalidated: (callback: () => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('hermes:pono-chart:invalidated', listener)
+    return () => ipcRenderer.removeListener('hermes:pono-chart:invalidated', listener)
+  },
+  ponoLedgerPick: () => ipcRenderer.invoke('hermes:pono-ledger:pick'),
+  ponoLedgerExample: (kind: unknown) => ipcRenderer.invoke('hermes:pono-ledger:example', kind),
+  ponoLedgerAnalyze: (options: unknown) => ipcRenderer.invoke('hermes:pono-ledger:analyze', options),
+  ponoLedgerCancel: () => ipcRenderer.invoke('hermes:pono-ledger:cancel'),
+  ponoNotebookCreate: () => ipcRenderer.invoke('hermes:pono-notebook:create'),
+  ponoNotebookOpen: () => ipcRenderer.invoke('hermes:pono-notebook:open'),
+  ponoStoreScope: () => ipcRenderer.invoke('hermes:pono-store:scope'),
+  ponoStoreSelectScope: (mode: unknown) => ipcRenderer.invoke('hermes:pono-store:select-scope', mode),
+  ponoStoreList: (options: unknown) => ipcRenderer.invoke('hermes:pono-store:list', options),
+  ponoStoreCreate: (options: unknown) => ipcRenderer.invoke('hermes:pono-store:create', options),
+  ponoStoreUpdate: (options: unknown) => ipcRenderer.invoke('hermes:pono-store:update', options),
+  ponoStoreDelete: (options: unknown) => ipcRenderer.invoke('hermes:pono-store:delete', options),
+  ponoStoreImport: (options: unknown) => ipcRenderer.invoke('hermes:pono-store:preview-import', options),
+  ponoStoreConfirmImport: (options: unknown) => ipcRenderer.invoke('hermes:pono-store:confirm-import', options),
+  ponoStoreExport: (options: unknown) => ipcRenderer.invoke('hermes:pono-store:export', options),
+  onPonoStoreScopeChanged: (callback: () => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('hermes:pono-store:scope-changed', listener)
+    return () => ipcRenderer.removeListener('hermes:pono-store:scope-changed', listener)
+  },
   glassSupported: translucencySupport?.glass === true,
   translucencySupported: translucencySupport?.translucency === true,
   // Launch-flag fact: the app was started with --local, so the renderer may
@@ -845,5 +888,5 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   }
 })
 
-contextBridge.exposeInMainWorld('ponoAccount', (action: string, email?: string, password?: string, name?: string) =>
-  ipcRenderer.invoke('pono:account', action, email, password, name))
+contextBridge.exposeInMainWorld('ponoAccount', (action: string) =>
+  ipcRenderer.invoke('pono:account', action))

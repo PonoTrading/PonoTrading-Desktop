@@ -1,0 +1,12 @@
+# Desktop branding: display labels versus installer identity
+
+The development preview names the visible desktop, tray controls, fallback toast, first-run introduction and HUD PonoTrading; boot and readiness messages name PonoTrading Gateway. The preparation step also updates the Gateway console banner and the Windows task description and elevation prompt text. These are presentation changes only. They do not migrate services or background startup settings.
+
+Before a packaged release, separately review:
+
+- **Windows:** The Electron bundle already derives display name and AUMID from PonoTrading product identity. Validate that the installed Start Menu shortcut carries the same AUMID; a development launcher does not establish MSIX toast attribution. The upstream out-of-Store MSIX publisher in `scripts/msix-shared.mjs` remains an installer identity, not a visible copy string. It must match the actual signing certificate and App Installer/update feed metadata. Do not publish a package or rename a Task Scheduler task/Startup launcher to change visible text. Validate in-place upgrade, rollback, and isolated settings with the intended signed identity.
+- **macOS:** Electron bundle display labels are separate from the launchd gateway's `ai.hermes.gateway[-profile]` identity. Leave the existing service identity and startup settings in place. Check actual installed app title, notarization/signature, and LaunchAgent detection before release.
+- **Linux:** The D-Bus notification application-name display string is branded; the existing desktop-entry hint and systemd unit identity remain unchanged. Check notification display and click-to-focus against the packaged desktop entry. A systemd display description can change independently of the stable unit name.
+- **Stand-alone setup:** Pinned upstream `apps/bootstrap-installer/src-tauri/tauri.conf.json` and `apps/bootstrap-installer/index.html` still say Hermes; the upstream helper scripts in `scripts/install.ps1` and `scripts/install.sh` install Hermes Agent and carry its console labels. The development launch scripts do not make that separate Tauri installer or its bundle ID a PonoTrading release. Review the PonoTrading installer package, signer, update identity and any migration as a separate release decision.
+
+Keep Hermes attribution/licenses, real commands (for example `hermes update`), internal IPC/protocol names and compatibility paths intact. Existing services, policy settings and profiles were not touched.

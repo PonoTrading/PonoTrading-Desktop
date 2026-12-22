@@ -14,6 +14,7 @@ import {
 import { useLocation } from 'react-router'
 
 import catalogWingRetro from '@/pono/favicon.png'
+import { TRADING_WORKSPACE_ID, TRADING_WORKSPACE_ROUTE } from '@/pono/workspace/routes'
 import figmaRobot from '@/assets/figma-rail-robot.svg'
 import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
@@ -866,6 +867,16 @@ export function SimplifiedGlobalNav({ onNavigate, footer }: SimplifiedGlobalNavP
   // Settings stays at the foot. The rest are classic's nav rows by the same ids, and plugin pages.
   const anchored = [
     {
+      id: TRADING_WORKSPACE_ID,
+      label: 'Trading',
+      icon: 'graph-line',
+      area: 'trading',
+      route: TRADING_WORKSPACE_ROUTE,
+      active: view === 'extension' && pathname === TRADING_WORKSPACE_ROUTE,
+      metric: 'ia.rail.plugin',
+      spot: null
+    },
+    {
       id: 'chat',
       label: t.simplifiedAgents.chats,
       icon: 'comment-discussion',
@@ -955,7 +966,7 @@ export function SimplifiedGlobalNav({ onNavigate, footer }: SimplifiedGlobalNavP
     ...applySidebarNavPrefs(
       [
         ...movable.map(coreItem),
-        ...pluginPages.map(page => ({
+        ...pluginPages.filter(page => page.id !== TRADING_WORKSPACE_ID).map(page => ({
           ...page,
           area: 'plugin' as const,
           metric: 'ia.rail.plugin' as const,

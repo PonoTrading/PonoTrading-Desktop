@@ -387,6 +387,7 @@ import { isMediaCapturePermission } from './media-capture-permission'
 import { createMediaProtocolHandler, MEDIA_PROTOCOL, mediaProtocolDownloadName } from './media-protocol'
 import { fetchLocalMedia } from './media-range'
 import { createMinimizeToTray } from './minimize-to-tray'
+import { ponoDesktopPresentation } from './pono-presentation'
 import {
   createNativeAccessTokenCoordinator,
   type NativeAccessTokenOptions,
@@ -441,6 +442,13 @@ import {
   localRouteFallbackProfiles,
   undialedSshRouteSeeds
 } from './plugin-profile-routes'
+import { mainDocumentAllowed, registerPonoBarsIpc } from './pono-bars-bridge'
+import { registerPonoChartIpc } from './pono-chart-bridge'
+import { createFundedFlowReader } from './pono-fundedflow'
+import { registerPonoFundedFlowIpc } from './pono-fundedflow-bridge'
+import { registerPonoResearchIpc } from './pono-research-bridge'
+import { registerPonoStoreIpc } from './pono-store-bridge'
+import { getPonoAccountScope, onPonoAccountScopeChanged } from './pono-auth'
 import { resolvePortalBaseUrl } from './portal-session'
 import { readPreUpdateBackupEnabled } from './pre-update-backup-config'
 import { registerPreparedSubmissions } from './prepared-submissions'
@@ -1404,6 +1412,7 @@ const BOOT_FAKE_STEP_MS = (() => {
 
 const APP_NAME: string = IDENTITY_APP_NAME || process.env.HERMES_DESKTOP_APP_NAME || 'PonoTrading'
 const HUD_WINDOW_TITLE = `${APP_NAME} HUD`
+const DESKTOP_PRESENTATION = ponoDesktopPresentation(APP_NAME)
 
 // Native chrome follows the band the renderer draws, from the shell choice in the shared UI
 // preferences read before the first window exists, so it is created at the right height.
@@ -8270,7 +8279,9 @@ function readActiveDesktopProfile() {
 }
 
 function writeActiveDesktopProfile(name: string | null): string | null {
-  return desktopProfilePreferences.remember(name)
+  const remembered = desktopProfilePreferences.remember(name)
+  refreshPonoStoreProfile?.()
+  return remembered
 }
 
 // Seed active-profile.json from the best available signal when the file does
@@ -9670,6 +9681,7 @@ function resetHermesConnectionState({ soft = false }: { soft?: boolean } = {}): 
   remoteLiveness.clear()
   // The next startHermes() re-reads active-profile.json for its launch profile.
   primaryProfilePin.clear()
+  refreshPonoStoreProfile?.()
   invalidatePrimaryConnection()
 
   if (!soft) {
@@ -11136,6 +11148,7 @@ async function startHermes(requestedProfile?: string, inheritsPrimary = false) {
 
   // Keep routing and native paths on this attempt's effective launch profile.
   primaryProfilePin.pin(primaryProfile)
+  refreshPonoStoreProfile?.()
   setActiveGatewayProfile(primaryProfile)
 
   // Classify this boot BEFORE the throwing resolve/mint runs: a remote failure
@@ -11160,6 +11173,7 @@ async function startHermes(requestedProfile?: string, inheritsPrimary = false) {
         onProfileRestored: profile => {
           rememberLog(`[profile] remote primary does not serve "${primaryProfile}"; booting it as "${profile}"`)
           primaryProfile = primaryProfilePin.pin(profile)
+          refreshPonoStoreProfile?.()
           setActiveGatewayProfile(profile)
         },
         updateBootProgress,
@@ -11258,7 +11272,7 @@ async function startHermes(requestedProfile?: string, inheritsPrimary = false) {
     const connection = await ensureLocalGateway(
       await preflightGateway.prepare(setup.backend, primaryProfile, {
         onBefore: () => advanceBootProgress(DEFAULT_PLUGINS_BOOT_PHASE, DEFAULT_PLUGINS_BOOT_MESSAGE, 45),
-        onAfter: async () => { localBackendLifecycle.assertCanStart(); backendConnectionState.assertCurrentAttempt(connectionAttempt); await advanceBootProgress('backend.starting', 'Starting Hermes gateway...', 55) }
+        onAfter: async () => { localBackendLifecycle.assertCanStart(); backendConnectionState.assertCurrentAttempt(connectionAttempt); await advanceBootProgress('backend.starting', DESKTOP_PRESENTATION.gatewayStarting, 55) }
       }),
       undefined,
       restartStaleLocalGateway
@@ -11269,7 +11283,7 @@ async function startHermes(requestedProfile?: string, inheritsPrimary = false) {
     backendStartFailure = null
     getFirstRunSetupGate().markLocalGatewayReady()
     rememberLog('[backend] Hermes gateway is ready')
-    updateBootProgress({ phase: 'backend.ready', message: 'Hermes gateway is ready', progress: 94, running: true, error: null })
+    updateBootProgress({ phase: 'backend.ready', message: DESKTOP_PRESENTATION.gatewayReady, progress: 94, running: true, error: null })
     bootstrapRepairAttempt = 0
 
     // The primary descriptor names its own profile: a profile-less descriptor
@@ -11286,6 +11300,7 @@ async function startHermes(requestedProfile?: string, inheritsPrimary = false) {
     // attempt guard above means a superseded attempt's failure never clears
     // a newer attempt's pin (#108417).
     primaryProfilePin.clear()
+    refreshPonoStoreProfile?.()
 
     await backendConnectionState.stopProcess(localBackendLifecycle.stop)
 
@@ -11530,6 +11545,7 @@ function installPreviewGuestPreload() {
 const sessionWindows = createSessionWindowRegistry()
 
 const minimizeToTray = createMinimizeToTray({
+  appName: APP_NAME,
   preferencesPath: path.join(app.getPath('userData'), 'minimize-to-tray.json'),
   getIconPath: getAppIconPath,
   // A tray click is an explicit relaunch gesture (#130810): restore with
@@ -13222,7 +13238,7 @@ function createWindow(bootRenderer?: { index: string; missing: string[] } | null
         const exit = details?.exitCode === undefined ? '' : `, exit code ${String(details.exitCode)}`
         rememberLog(`[renderer:main] renderer terminated while live (reason=${reason}${exit}); surfacing recovery page`)
         if (mainWindow) { void loadRendererLoadErrorPage(mainWindow, {
-            title: 'Hermes desktop UI was terminated',
+            title: DESKTOP_PRESENTATION.recoveryTitle,
             errorDescription: `The desktop UI process was terminated unexpectedly (reason: ${reason}${exit}). Your sessions and the background gateway are unaffected — reload to continue.`,
             reloadUrl: DEV_SERVER || pathToFileURL(resolveRendererIndex()).toString()
           }) }
@@ -13354,6 +13370,8 @@ ipcMain.handle('hermes:connection:for', withCloudSignInSentinel(withSshGatewayAt
 
 const windowConnectionRoutes = new WindowConnectionRouteRegistry()
 const windowConnectionRouteOwners = new Set<number>()
+let clearPonoFundedFlowWindow: ((owner: Electron.WebContents) => void) | undefined
+let refreshPonoStoreProfile: (() => void) | undefined
 
 function recordWindowConnectionRoute(sender: Electron.WebContents, route: unknown) {
   const id = sender.id
@@ -13365,6 +13383,7 @@ function recordWindowConnectionRoute(sender: Electron.WebContents, route: unknow
     previous?.profile !== next?.profile ||
     previous?.registryScoped !== next?.registryScoped
   ) {
+    clearPonoFundedFlowWindow?.(sender)
     void resetPreviewReach(id)
   }
 
@@ -14759,6 +14778,7 @@ ipcMain.handle('hermes:profile:remember', async (_event, name) => ({
 ipcMain.handle('hermes:profile:set', async (_event, name) => {
   assertCanMutateManagedPrimaryRouting()
   const next = writeActiveDesktopProfile(name)
+  if (mainWindow && !mainWindow.isDestroyed()) clearPonoFundedFlowWindow?.(mainWindow.webContents)
 
   // Switching profiles is a backend re-home: relaunch the dashboard under the
   // new HERMES_HOME. Pool backends keep their own homes, so only the primary
@@ -15451,6 +15471,7 @@ ipcMain.handle('hermes:ambient:claim', (_event: IpcMainInvokeEvent, key: unknown
 )
 
 const nativeNotifications = registerNativeNotifications({
+  appName: APP_NAME,
   getMainWindow: (): BrowserWindow | null => mainWindow,
   focusWindow
 })
@@ -15639,6 +15660,112 @@ ipcMain.handle('hermes:selectPaths', async (_event, options: any = {}) => {
 
   return result.filePaths
 })
+
+// Native local research: the renderer never supplies a path or command.
+const ponoLocalRendererUrl = () => DEV_SERVER || pathToFileURL(resolveRendererIndex()).toString()
+const ponoSkillDir = (name: 'pono-bars' | 'pono-ledger' | 'pono-notebooks') => IS_PACKAGED
+  ? path.join(process.resourcesPath, name)
+  : path.join(SOURCE_REPO_ROOT, 'skills', 'finance', name)
+
+async function resolvePonoLocalPython() {
+  if (IS_PACKAGED) {
+    const payload = await runnableBundledPayload(rememberLog)
+    if (payload) return { python: payload.storePython, sitePackages: payload.sitePackages }
+  }
+  const sourceRoot = !IS_PACKAGED ? SOURCE_REPO_ROOT : ACTIVE_HERMES_ROOT
+  // Resolve only; no bootstrap, installers, package downloads or provider sign-in.
+  const python = (await findPythonForRoot(sourceRoot)) ?? (await findSystemPython())
+  return python ? { python } : null
+}
+
+async function selectPonoLocalPath(event: IpcMainInvokeEvent, kind: 'bars' | 'chart' | 'ledger' | 'notebook') {
+  const senderWindow = BrowserWindow.fromWebContents(event.sender)
+  if (!senderWindow || senderWindow.isDestroyed()) return null
+  const result = await dialog.showOpenDialog(senderWindow, kind === 'notebook' ? {
+    title: 'Choose a parent folder for Pono Market Research',
+    properties: ['openDirectory']
+  } : {
+    title: kind === 'bars' ? 'Choose market bars' : kind === 'chart'
+      ? 'Choose normalized historical chart data' : 'Choose a journal or expenses CSV',
+    properties: ['openFile'],
+    filters: kind === 'bars'
+      ? [{ name: 'Market data (.csv, .parquet, .txt)', extensions: ['csv', 'parquet', 'txt'] }]
+      : kind === 'chart'
+        ? [{ name: 'Normalized chart data (.csv, .parquet)', extensions: ['csv', 'parquet'] }]
+        : [{ name: 'Journal or expense data (.csv)', extensions: ['csv'] }]
+  })
+  return result.canceled ? null : result.filePaths[0] || null
+}
+
+clearPonoFundedFlowWindow = registerPonoFundedFlowIpc(ipcMain, {
+  isTrusted: event => mainDocumentAllowed(event, ponoLocalRendererUrl),
+  createReader: createFundedFlowReader
+})
+registerPonoBarsIpc(ipcMain, {
+  expectedUrl: ponoLocalRendererUrl,
+  skillDir: () => ponoSkillDir('pono-bars'),
+  pick: event => selectPonoLocalPath(event, 'bars'),
+  runtime: resolvePonoLocalPython
+})
+const invalidatePonoChart = registerPonoChartIpc(ipcMain, {
+  expectedUrl: ponoLocalRendererUrl,
+  isWindowTrusted: event => event.sender === mainWindow?.webContents,
+  skillDir: () => ponoSkillDir('pono-bars'),
+  pick: event => selectPonoLocalPath(event, 'chart'),
+  runtime: resolvePonoLocalPython,
+  onProgress: (owner, state) => { if (!owner.isDestroyed()) owner.send('hermes:pono-chart:progress', state) }
+})
+registerPonoResearchIpc(ipcMain, {
+  expectedUrl: ponoLocalRendererUrl,
+  ledgerDir: () => ponoSkillDir('pono-ledger'),
+  notebookDir: () => ponoSkillDir('pono-notebooks'),
+  pick: (event, directory) => selectPonoLocalPath(event, directory ? 'notebook' : 'ledger'),
+  runtime: resolvePonoLocalPython,
+  openFolder: file => shell.openPath(file)
+})
+
+// The local store follows the main window's app profile, never renderer
+// metadata, the active remote gateway, or a plugin-supplied path.
+let ponoStoreProfile = primaryProfileKey() ?? 'default'
+let ponoStoreProfileGeneration = 0
+const invalidatePonoStore = registerPonoStoreIpc(ipcMain, {
+  expectedUrl: ponoLocalRendererUrl,
+  isWindowTrusted: event => event.sender === mainWindow?.webContents,
+  getIdentity: getPonoAccountScope,
+  getProfile: () => ({ profile: primaryProfileKey() ?? 'default', profileGeneration: ponoStoreProfileGeneration }),
+  notifySelectionChange: owner => { if (!owner.isDestroyed()) owner.send('hermes:pono-store:scope-changed') },
+  script: () => path.join(ponoSkillDir('pono-ledger'), 'scripts', 'ledger_store.py'),
+  dataRoot: () => path.join(app.getPath('userData'), 'fundedflow-local'),
+  runtime: resolvePonoLocalPython,
+  importPick: event => selectPonoLocalPath(event, 'ledger'),
+  exportPick: async (event, kind) => {
+    const senderWindow = BrowserWindow.fromWebContents(event.sender)
+    if (!senderWindow || senderWindow.isDestroyed()) return null
+    const suffix = kind === 'trade' ? 'journal' : kind === 'expense' ? 'expenses' : 'income'
+    const selected = await dialog.showSaveDialog(senderWindow, {
+      title: 'Export local FundedFlow records to a new CSV',
+      defaultPath: 'fundedflow-' + suffix + '.csv',
+      filters: [{ name: 'CSV', extensions: ['csv'] }]
+    })
+    return selected.canceled ? null : selected.filePath || null
+  }
+})
+function ponoStoreScopeChanged(cause: 'account' | 'profile') {
+  invalidatePonoStore(cause)
+  invalidatePonoChart()
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('hermes:pono-store:scope-changed')
+    mainWindow.webContents.send('hermes:pono-chart:invalidated')
+  }
+}
+refreshPonoStoreProfile = () => {
+  const profile = primaryProfileKey() ?? 'default'
+  if (profile === ponoStoreProfile) return
+  ponoStoreProfile = profile
+  ponoStoreProfileGeneration++
+  ponoStoreScopeChanged('profile')
+}
+onPonoAccountScopeChanged(() => ponoStoreScopeChanged('account'))
 
 // Clipboard text read/write for the renderer (clipboard-ipc.ts).
 registerClipboardTextIpc(ipcMain, clipboard)
@@ -17506,8 +17633,14 @@ app.on('window-all-closed', () => {
 })
 
 import { ponoAuth } from './pono-auth'
-ipcMain.handle('pono:account', (event, action, email, password, name) => {
+ipcMain.handle('pono:account', async (event, action) => {
   if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame)
     return { error: 'Use the main PonoTrading window to sign in.' }
-  return ponoAuth(action, email, password, name)
+  const result = await ponoAuth(action)
+  if (action === 'discord' && result.email && mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents) {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+  }
+  return result
 })

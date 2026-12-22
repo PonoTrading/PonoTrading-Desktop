@@ -22,7 +22,7 @@ Use `terminal` with the bundled script relative to this skill's directory. Quote
     python scripts/bars.py example.csv --symbol DEMO --source synthetic --seconds 60 --level 101
 
 ## Quick Reference
-Accept CSV headers time, open, high, low, close and optional symbol and volume. JSON arrays, Pono data arrays, Alpaca bars by symbol, and finite JSONL batches are supported. Use ISO session dates or timestamps with UTC offsets. Short t/o/h/l/c/v keys work. Standard input uses a dash and --format json or jsonl.
+Accept CSV headers time, open, high, low, close and optional symbol and volume. JSON arrays, Pono data arrays, Alpaca bars by symbol, and finite JSONL batches are supported. Use ISO session dates or timestamps with UTC offsets. Short t/o/h/l/c/v keys work. Standard input uses a dash and --format json or jsonl. Parquet is optional via the pinned requirements-parquet.txt in a dedicated local Python environment. Snapshot is the default. For verified window-slot coverage supply offset-aware `--start` and exclusive `--end` plus `--seconds`; repeat `--exclude START END` for known aligned trading breaks. When coverage.status is incomplete, report observed-only results and do not assert a first hit; when not_checked, snapshot first bar is observed-only.
 
 ## Procedure
 1. Confirm source, exact contract, roll or adjustment policy, time convention, interval and requested window. Never silently substitute an ETF for an index or a continuous series for a contract.
@@ -34,4 +34,4 @@ Accept CSV headers time, open, high, low, close and optional symbol and volume. 
 Snapshots have no freshness guarantee. Never describe these results as streaming quotes. Confirm market holidays, breaks and daylight saving before interpreting irregular intervals. Avoid reporting opening ranges without verifying the full session window and bar timestamp convention. Keep private data local unless the user authorizes sharing with their model provider.
 
 ## Verification
-The example has two bars, a high of 102, a low of 99 and no irregular steps. Fail closed on conflicting rows, incomplete periods or mismatched contracts. No orders or alerts are sent.
+The example has two bars, a high of 102, a low of 99 and no irregular steps. Fail closed on conflicting rows or mismatched contracts; explicitly report missing slots and observed-only summaries for incomplete periods. No orders or alerts are sent.

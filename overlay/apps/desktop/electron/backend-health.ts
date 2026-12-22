@@ -2,6 +2,7 @@
 import { BACKEND_BOOT_WAIT_TIMEOUT_MS } from '../../shared/src/desktop-wait-budgets'
 import { isHermesCloudUrl } from '../../shared/src/hermes-cloud'
 
+import { ponoDesktopPresentation } from './pono-presentation'
 import { shellMessages } from './shell-wording'
 
 // A cold backend boot (plugin discovery + route mounting at web_server import
@@ -299,7 +300,7 @@ export async function waitForHermesReady(baseUrl: string, options: HermesReadyOp
       }
 
       if (options.alreadyBound && isConnectionRefusedError(error)) {
-        throw new Error(`Hermes backend did not become ready: ${(error as Error).message}`)
+        throw new Error(`${ponoDesktopPresentation().gatewayNotReady}: ${(error as Error).message}`)
       }
 
       // An explicitly missing route means the backend predates /api/health.
@@ -332,5 +333,5 @@ export async function waitForHermesReady(baseUrl: string, options: HermesReadyOp
     throw cloudError
   }
 
-  throw new Error(`Hermes backend did not become ready: ${detail}`)
+  throw new Error(`${ponoDesktopPresentation().gatewayNotReady}: ${detail}`)
 }

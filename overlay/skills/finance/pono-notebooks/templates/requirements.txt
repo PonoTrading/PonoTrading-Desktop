@@ -1,0 +1,5 @@
+# Isolated local environment; not installed automatically.
+pandas>=2.2,<4
+pyarrow>=18,<30
+jupyterlab>=4.3,<5
+ipykernel>=6.29,<8
