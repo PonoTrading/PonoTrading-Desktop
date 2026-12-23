@@ -6,3 +6,6 @@
 *.ico binary
 *.icns binary
 *.woff2 binary
+
+# Preserve npm-distributed notice bytes on all checkout platforms.
+/overlay/apps/desktop/public/third-party-notices/klinecharts/** -text whitespace=-blank-at-eof

@@ -2,6 +2,8 @@ import { type FormEvent, useEffect, useRef, useState } from 'react'
 
 import { type ChartBar, type ChartWindow, type ChartStyle, type DisplayZone, type IndicatorPeriods, PriceChartPlot } from './price-chart-plot'
 
+import { ObservedChart } from './observed-chart'
+
 type FileGrant = { token: string; name: string; format: 'csv' | 'parquet' }
 type Failure = { ok: false; error: { code: string; message: string } }
 type Pick = { ok: true; selection: FileGrant } | Failure
@@ -120,6 +122,7 @@ export function PriceChart() {
   const [grant, setGrant] = useState<FileGrant | null>(null)
   const [hint, setHint] = useState<ReturnType<typeof chartHints>>(null)
   const [noAutomatic, setNoAutomatic] = useState(false)
+  const [renderer, setRenderer] = useState<'strict' | 'observed'>('strict')
   const [style, setStyle] = useState<ChartStyle>('candles')
   const [zone, setZone] = useState<DisplayZone>('America/New_York')
   const [snapshot, setSnapshot] = useState<ChartWindow | null>(null)
@@ -469,7 +472,13 @@ export function PriceChart() {
             {pageTime.format(new Date(snapshot.end_exclusive))} (end excluded).
           </p>
           {request?.indicators && !snapshot.indicators && <p role="status">Indicator results unavailable in this chart response.</p>}
-          {snapshot.bars.length ? (
+          {snapshot.bars.length > 0 && <div className="pono-workbench-actions pono-chart-toolbar" aria-label="Chart time spacing">
+            <button type="button" className={action} aria-pressed={renderer === 'strict'} onClick={() => setRenderer('strict')}>Strict-time chart</button>
+            <button type="button" className={action} aria-pressed={renderer === 'observed'} onClick={() => setRenderer('observed')}>Observed bars (gaps compressed)</button>
+          </div>}
+          {snapshot.bars.length ? renderer === 'observed' ? (
+            <ObservedChart data={snapshot} zone={zone} setZone={setZone} />
+          ) : (
             <PriceChartPlot
               key={`${snapshot.symbol}:${snapshot.start}:${snapshot.end_exclusive}:${snapshot.bucket_seconds}:${snapshot.source}`}
               data={snapshot}

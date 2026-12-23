@@ -16,6 +16,47 @@ URL = 'https://codeload.github.com/NousResearch/hermes-agent/tar.gz/refs/tags/v1
 SHA = 'e3f586ad2fa3fb701b945c900c15c2d78db439b18492da530fc31dff209e4098'
 
 
+KLINECHARTS_VERSION = '10.1.1'
+KLINECHARTS_INTEGRITY = 'sha512-M0vlViOKTFaXfvKW1oOT+ZCt3LbVtIgmgJN6m+c7Fqf3vQdMD4lDtbxjZwAIrbAsU12C134ssBQyjwVx66jZ0g=='
+
+
+def configure_klinecharts(output):
+    """Apply only the three lock additions for a dependency with no runtime dependencies."""
+    package = output / 'apps' / 'desktop' / 'package.json'
+    lock = output / 'pnpm-lock.yaml'
+    manifest = package.read_bytes()
+    lockfile = lock.read_bytes()
+    package_key = f'klinecharts@{KLINECHARTS_VERSION}'
+    existing = json.loads(manifest)
+    if any('klinecharts' in existing.get(key, {}) for key in ('dependencies', 'devDependencies', 'optionalDependencies')):
+        raise ValueError('Unexpected existing KLineChart dependency in pinned upstream desktop package')
+    if b'klinecharts' in lockfile:
+        raise ValueError('Unexpected existing KLineChart entry in pinned upstream lockfile')
+
+    def insert_unique(data, anchor, lines):
+        anchor, lines = anchor.encode(), lines.encode()
+        if data.count(anchor) != 1:
+            raise ValueError('Pinned upstream KLineChart assembly context changed; review the dependency pin')
+        return data.replace(anchor, anchor + lines, 1)
+
+    manifest = insert_unique(manifest, '    "katex": "0.19.0",\n', f'    "klinecharts": "{KLINECHARTS_VERSION}",\n')
+    lockfile = insert_unique(
+        lockfile,
+        '      js-yaml:\n        specifier: 4.3.2\n        version: 4.3.2\n'
+        '      katex:\n        specifier: 0.19.0\n        version: 0.19.0\n',
+        f'      klinecharts:\n        specifier: {KLINECHARTS_VERSION}\n        version: {KLINECHARTS_VERSION}\n')
+    lockfile = insert_unique(
+        lockfile,
+        '  keyv@5.6.0:\n    resolution: {integrity: sha512-CYDD3SOtsHtyXeEORYRx2qBtpDJFjRTGXUtmNEMGyzYOKj1TE3tycdlho7kA1Ufx9OYWZzg52QFBGALTirzDSw==}\n\n',
+        f'  {package_key}:\n    resolution: {{integrity: {KLINECHARTS_INTEGRITY}}}\n\n')
+    lockfile = insert_unique(lockfile, "  keyv@5.6.0:\n    dependencies:\n      '@keyv/serialize': 1.1.1\n\n",
+                             f'  {package_key}: {{}}\n\n')
+    if json.loads(manifest)['dependencies']['klinecharts'] != KLINECHARTS_VERSION:
+        raise ValueError('KLineChart pin landed outside desktop runtime dependencies')
+    package.write_bytes(manifest)
+    lock.write_bytes(lockfile)
+
+
 def configure_renderer_sources(output):
     # The assembled tree lives under /build/, which the outer repository
     # ignores. Tailwind automatic detection otherwise silently drops utility
@@ -108,6 +149,7 @@ def assemble(archive, output, official_config=None):
             'export const ponoOfficialDistribution = true as boolean\n'
             f'export const officialPonoProject = {json.dumps(project)}\n'
             f'export const officialPonoPublishableKey = {json.dumps(key)}\n', encoding='utf-8')
+    configure_klinecharts(output)
     configure_renderer_sources(output)
     configure_gateway_presentation(output)
     print('Development tree ready at', output)
