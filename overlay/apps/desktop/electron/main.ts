@@ -15762,6 +15762,15 @@ const invalidatePonoChart = registerPonoChartIpc(ipcMain, {
   skillDir: () => ponoSkillDir('pono-bars'),
   pick: event => selectPonoLocalPath(event, 'chart'),
   pickVendor: selectPonoVendorFile,
+  pickMappedCsv: async event => {
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    if (!owner || owner.isDestroyed()) return null
+    const result = await dialog.showOpenDialog(owner, {
+      title: 'Choose custom wide historical CSV', properties: ['openFile'],
+      filters: [{ name: 'Custom CSV history', extensions: ['csv'] }]
+    })
+    return result.canceled ? null : result.filePaths[0] || null
+  },
   pickWorkbook: async event => {
     const owner = BrowserWindow.fromWebContents(event.sender)
     if (!owner || owner.isDestroyed()) return null

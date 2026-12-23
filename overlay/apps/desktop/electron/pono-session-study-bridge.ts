@@ -342,7 +342,8 @@ export function registerPonoSessionStudyIpc(ipc: Pick<IpcMain, 'handle'>, option
         delete scope.openings
         scope.sample = false
       }
-      scope[role] = { ...f, role }
+      const selectionRole: Role = role
+      scope[selectionRole] = { ...f, role: selectionRole }
       const name = path.basename(f.file).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ').slice(0, 180)
       return { ok: true, selection: { token: f.token, name, format: f.format } }
     } catch {

@@ -112,17 +112,17 @@ export function MarketStructurePanel() {
       <p><strong>{result.symbol}</strong> · {result.seconds}s · {result.summary.complete}/{result.summary.sessions} complete sessions</p>
       {Object.entries(result.summary.references).map(([name, ref]) => <details key={name}>
         <summary>{referenceLabels[name]} — {ref.eligible_sessions} eligible sessions</summary>
-        <table><thead><tr><th>Level</th><th>Span sessions / bars</th><th>Strict straddle sessions / bars</th>
+        <div className="pono-workbench-table-wrap"><table className="pono-workbench-table"><thead><tr><th>Level</th><th>Span sessions / bars</th><th>Strict straddle sessions / bars</th>
           <th>Upper excursion close below</th><th>Lower excursion close above</th></tr></thead>
           <tbody>{Object.entries(ref.levels).map(([level, events]) => <tr key={level}><td>{describe(level)}</td>
             {['range_spans','strict_straddles','upper_excursion_close_below','lower_excursion_close_above'].map(e =>
-              <td key={e}>{events[e].sessions} / {events[e].bars}</td>)}</tr>)}</tbody></table>
+              <td key={e}>{events[e].sessions} / {events[e].bars}</td>)}</tr>)}</tbody></table></div>
       </details>)}
       {result.sessions.map(row => <details key={row.session}>
         <summary>{row.session} — {row.coverage} ({row.observed_count}/{row.expected_count})</summary>
         {Object.entries(row.references).map(([name, ref]) => <div key={name}>
           <h4>{referenceLabels[name]} · {describe(ref.status)} {ref.reference_session ?? ''}</h4>
-          {ref.levels && <table><thead><tr><th>Level</th><th>Price</th><th>Span / strict straddle bars</th>
+          {ref.levels && <div className="pono-workbench-table-wrap"><table className="pono-workbench-table"><thead><tr><th>Level</th><th>Price</th><th>Span / strict straddle bars</th>
             <th>Upper / lower excursion bars</th><th>First span ET (bar start)</th></tr></thead>
             <tbody>{Object.entries(ref.levels).map(([level, price]) => {
               const events = ref.events?.[level]
@@ -130,7 +130,7 @@ export function MarketStructurePanel() {
                 <td>{events ? events.range_spans.bars + ' / ' + events.strict_straddles.bars : 'Unavailable'}</td>
                 <td>{events ? events.upper_excursion_close_below.bars + ' / ' + events.lower_excursion_close_above.bars : 'Unavailable'}</td>
                 <td>{events?.range_spans.first_bar_start ? et.format(new Date(events.range_spans.first_bar_start)) : events ? 'None' : 'Unavailable'}</td></tr>
-            })}</tbody></table>}
+            })}</tbody></table></div>}
         </div>)}
       </details>)}
       <p>Bar conditions do not establish intrabar order, traded prices, fills or actual liquidity sweeps. Incomplete comparisons are unavailable, not zero.</p>

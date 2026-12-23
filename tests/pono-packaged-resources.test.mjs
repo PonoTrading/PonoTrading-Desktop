@@ -43,7 +43,7 @@ function configuration(variant) {
 const required = {
   'pono-bars': [
     'SKILL.md', 'requirements-parquet.txt', 'example.csv',
-    'scripts/bars.py', 'scripts/import_vendor_bars.py', 'scripts/import_workbook_bars.py', 'scripts/chart_window.py', 'scripts/chart_index.py', 'scripts/chart_indicators.py',
+    'scripts/bars.py', 'scripts/import_vendor_bars.py', 'scripts/import_workbook_bars.py', 'scripts/import_mapped_csv.py', 'scripts/chart_window.py', 'scripts/chart_index.py', 'scripts/chart_indicators.py',
     'scripts/session_study.py', 'scripts/market_structure.py', 'examples/session-study/bars.csv', 'examples/session-study/windows.csv'
   ],
   'pono-ledger': [
@@ -145,6 +145,19 @@ with zipfile.ZipFile(sys.argv[1],'w') as z:
     assert.equal(workbook.high, 105)
     assert.match(readFileSync(normalized, 'utf8'), /2026-01-05T14:30:00\+00:00,100,105,99,102/)
 
+    const custom = path.join(resourceRoot, 'custom-wide.csv')
+    const mappedOutput = path.join(resourceRoot, 'mapped-normalized.csv')
+    writeFileSync(custom, '\uFEFF"bar_start_new_york","open","high","low","close","is_provisional"\r\n"2026-01-05T09:30:00","100","105","99","102","0"\r\n"2026-01-05T09:35:00","102","106","100","104","1"\r\n')
+    const csvMeta = JSON.parse(run('pono-bars/scripts/import_mapped_csv.py','inspect-headers',custom,'--delimiter','comma','--header-row','1'))
+    assert.deepEqual(csvMeta.headers,['bar_start_new_york','open','high','low','close','is_provisional'])
+    const mapped = JSON.parse(run('pono-bars/scripts/import_mapped_csv.py',custom,'--output',mappedOutput,
+      '--delimiter','comma','--symbol','DEMO','--timestamp-column','bar_start_new_york','--timestamp-format','iso',
+      '--timezone','America/New_York','--time-label','start','--seconds','300','--open-column','open',
+      '--high-column','high','--low-column','low','--close-column','close','--provisional-column','is_provisional','--drop-marked'))
+    assert.equal(mapped.count,1)
+    assert.equal(mapped.first,'2026-01-05T14:30:00+00:00')
+    assert.equal(mapped.import.dropped_marked_rows,1)
+    assert.match(readFileSync(mappedOutput,'utf8'),/2026-01-05T14:30:00\+00:00,100,105,99,102/)
     const scope = ['--data-root', path.join(resourceRoot, 'synthetic-local-state'),
       '--account-id', 'local', '--workspace-id', 'packaging-test']
     const props = JSON.parse(run('pono-ledger/scripts/prop_accounts.py', ...scope, 'examples'))

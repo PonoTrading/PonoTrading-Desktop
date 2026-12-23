@@ -28,7 +28,7 @@ type ChartGrant = FileGrant & {
   format: 'csv' | 'parquet'; cache: Map<string, Record<string, unknown>>
   owner: WebContents; release: () => void; timer?: ReturnType<typeof setTimeout>; index?: Index; retired?: boolean; managedDir?: string; displayName?: string
 }
-type WorkbookGrant = Omit<FileGrant, 'format'> & { owner: WebContents; release: () => void; timer: ReturnType<typeof setTimeout> }
+type HistorySourceGrant = Omit<FileGrant, 'format'> & { kind: 'xlsx' | 'mapped-csv'; owner: WebContents; release: () => void; timer: ReturnType<typeof setTimeout> }
 type ChartProgress = 'indexing' | 'loading' | 'idle'
 type Selection = { ok: true; selection: { token: string; name: string; format: ChartGrant['format'] } } | Failure
 type Row = Record<string, unknown>
@@ -78,6 +78,43 @@ export function chartVendorOptions(raw: unknown) {
   const input = obj(raw)
   if (!input) return null
   const { vendor, symbol, seconds, timeLabel, timezone, closePolicy, priceType, volumeColumn } = input
+  if (vendor === 'mapped-csv') {
+    const { csvToken, delimiter, headerRow, timestampFormat, timestampColumn, openColumn, highColumn,
+      lowColumn, closeColumn, symbolColumn, provisionalColumn, rangeStart, rangeEnd, sourceLabel } = input
+    const allowed = ['vendor','symbol','seconds','timeLabel','timezone','closePolicy','volumeColumn','csvToken',
+      'delimiter','headerRow','timestampFormat','timestampColumn','openColumn','highColumn','lowColumn',
+      'closeColumn','symbolColumn','provisionalColumn','rangeStart','rangeEnd','sourceLabel']
+    if (Object.keys(input).some(key => !allowed.includes(key)) ||
+        typeof csvToken !== 'string' || !/^[0-9a-f-]{36}$/i.test(csvToken) ||
+        (delimiter !== 'comma' && delimiter !== 'semicolon' && delimiter !== 'tab') ||
+        !integer(headerRow, 1, 1000) || !integer(seconds, 1, 86_399) ||
+        (timeLabel !== 'start' && timeLabel !== 'end') ||
+        (closePolicy !== 'closed' && closePolicy !== 'drop-last' && closePolicy !== 'drop-marked') ||
+        (timestampFormat !== 'iso' && timestampFormat !== 'us-24h' && timestampFormat !== 'us-12h') ||
+        (timestampFormat !== 'iso' && !timezone) || (closePolicy === 'drop-marked' && !provisionalColumn) ||
+        !chartLabel(sourceLabel, 80) ||
+        ((rangeStart !== undefined || rangeEnd !== undefined) &&
+          (!instant(rangeStart) || !instant(rangeEnd) || Date.parse(rangeStart) >= Date.parse(rangeEnd)))) return null
+    const names = [timestampColumn, openColumn, highColumn, lowColumn, closeColumn,
+      ...[volumeColumn, symbolColumn, provisionalColumn].filter(value => value !== undefined)]
+    if (!names.every(name => chartLabel(name, 128)) ||
+        new Set((names as string[]).map(name => name.toLowerCase())).size !== names.length) return null
+    const checked = buildBarsOptions({ token: '00000000-0000-0000-0000-000000000000', vendor: 'tradingview', symbol,
+      seconds, timeLabel, timezone, closedPolicy: 'confirmed-closed' })
+    if (!checked || timezone === 'localtime' || timezone === 'posixrules' ||
+        (typeof timezone === 'string' && /^(right|posix)\//.test(timezone))) return null
+    const args = ['--symbol=' + symbol, '--source-label=' + sourceLabel, '--delimiter=' + delimiter,
+      '--header-row=' + headerRow, '--seconds=' + seconds, '--time-label=' + timeLabel,
+      '--timestamp-format=' + timestampFormat, '--timestamp-column=' + timestampColumn,
+      '--open-column=' + openColumn, '--high-column=' + highColumn, '--low-column=' + lowColumn, '--close-column=' + closeColumn,
+      ...(timezone ? ['--timezone=' + timezone] : []), ...(volumeColumn ? ['--volume-column=' + volumeColumn] : []),
+      ...(symbolColumn ? ['--symbol-column=' + symbolColumn] : []),
+      ...(provisionalColumn ? ['--provisional-column=' + provisionalColumn] : []),
+      ...(rangeStart && rangeEnd ? ['--range-start=' + rangeStart, '--range-end=' + rangeEnd] : []),
+      closePolicy === 'closed' ? '--confirmed-closed' : closePolicy === 'drop-last' ? '--drop-last' : '--drop-marked']
+    return { vendor, csvToken, args, seconds, inputTimeLabel: timeLabel, timezone, closePolicy, volumeColumn,
+      priceType: undefined, delimiter, headerRow, timestampFormat, provisionalColumn, rangeStart: rangeStart as string | undefined, rangeEnd: rangeEnd as string | undefined, sourceLabel } as const
+  }
   if (vendor === 'xlsx') {
     const { workbookToken, sheet, headerRow, timestampFormat, dateSystem,
       timestampColumn, openColumn, highColumn, lowColumn, closeColumn } = input
@@ -230,6 +267,7 @@ export function registerPonoChartIpc(
     expectedUrl: () => string
     isWindowTrusted: (event: IpcMainInvokeEvent) => boolean
     pick: (event: IpcMainInvokeEvent) => Promise<string | null>
+    pickMappedCsv?: (event: IpcMainInvokeEvent) => Promise<string | null>
     pickWorkbook?: (event: IpcMainInvokeEvent) => Promise<string | null>
     pickVendor?: (event: IpcMainInvokeEvent, vendor: 'tradingview' | 'ninjatrader-minute') => Promise<string | null>
     skillDir: () => string
@@ -240,12 +278,12 @@ export function registerPonoChartIpc(
 ): () => void {
   const grants = new WeakMap<WebContents, ChartGrant>()
   const pending = new WeakMap<WebContents, ChartGrant>()
-  const workbooks = new WeakMap<WebContents, WorkbookGrant>()
-  const liveWorkbooks = new Set<WorkbookGrant>()
+  const workbooks = new WeakMap<WebContents, HistorySourceGrant>()
+  const liveWorkbooks = new Set<HistorySourceGrant>()
   const liveGrants = new Set<ChartGrant>()
   let context = 0
   let selecting = false
-  let normalization: { owner: WebContents; controller: AbortController; workbook?: WorkbookGrant } | undefined
+  let normalization: { owner: WebContents; controller: AbortController; workbook?: HistorySourceGrant } | undefined
   let active: { owner: WebContents; controller: AbortController; grant: ChartGrant } | undefined
   const permitted = (event: IpcMainInvokeEvent) =>
     options.isWindowTrusted(event) && mainDocumentAllowed(event, options.expectedUrl)
@@ -389,7 +427,7 @@ export function registerPonoChartIpc(
     return { ok: true, result: manifest }
   }
 
-  function disposeWorkbook(grant: WorkbookGrant) {
+  function disposeWorkbook(grant: HistorySourceGrant) {
     if (workbooks.get(grant.owner) === grant) workbooks.delete(grant.owner)
     liveWorkbooks.delete(grant)
     if (normalization?.workbook === grant) normalization.controller.abort()
@@ -397,10 +435,13 @@ export function registerPonoChartIpc(
     grant.owner.removeListener('destroyed', grant.release)
   }
 
-  ipc.handle('hermes:pono-chart:pick-workbook', async event => {
+  async function pickHistorySource(event: IpcMainInvokeEvent, kind: 'xlsx' | 'mapped-csv') {
     if (!permitted(event)) return denied()
     if (active || selecting) return busy()
-    if (!options.pickWorkbook) return fail('unavailable', 'Workbook selection is unavailable.')
+    const picker = kind === 'xlsx' ? options.pickWorkbook : options.pickMappedCsv
+    const extension = kind === 'xlsx' ? '.xlsx' : '.csv'
+    const maxBytes = kind === 'xlsx' ? 128n * 1024n * 1024n : 2n * 1024n * 1024n * 1024n
+    if (!picker) return fail('unavailable', 'Local source selection is unavailable.')
     const controller = new AbortController()
     const job = { owner: event.sender, controller }
     normalization = job
@@ -409,22 +450,22 @@ export function registerPonoChartIpc(
     const stop = () => controller.abort()
     event.sender.once('destroyed', stop)
     try {
-      const file = await options.pickWorkbook(event)
+      const file = await picker(event)
       if (context !== epoch || !permitted(event)) return expired()
-      if (!file || controller.signal.aborted) return fail('cancelled', 'No workbook selected.')
-      if (!allowedLocalPath(file) || path.extname(file).toLowerCase() !== '.xlsx') return fail('invalid-file', 'Choose a regular XLSX workbook.')
+      if (!file || controller.signal.aborted) return fail('cancelled', 'No source file selected.')
+      if (!allowedLocalPath(file) || path.extname(file).toLowerCase() !== extension) return fail('invalid-file', 'Choose the correct local source file type.')
       const identity = await lstat(file, { bigint: true })
       const resolved = await realpath(file)
       if (!identity.isFile() || identity.isSymbolicLink() || identity.size === 0n ||
-          identity.size > 128n * 1024n * 1024n || !allowedLocalPath(resolved) ||
-          path.extname(resolved).toLowerCase() !== '.xlsx' || !await unchanged({ file: resolved, identity })) {
-        return fail('invalid-file', 'Choose a regular XLSX workbook no larger than 128 MiB.')
+          identity.size > maxBytes || !allowedLocalPath(resolved) ||
+          path.extname(resolved).toLowerCase() !== extension || !await unchanged({ file: resolved, identity })) {
+        return fail('invalid-file', kind === 'xlsx' ? 'Choose a regular XLSX workbook no larger than 128 MiB.' : 'Choose a regular mapped CSV no larger than 2 GiB.')
       }
       if (context !== epoch || !permitted(event)) return expired()
-      if (controller.signal.aborted) return fail('cancelled', 'No workbook selected.')
+      if (controller.signal.aborted) return fail('cancelled', 'No source file selected.')
       const prior = workbooks.get(event.sender)
       if (prior) disposeWorkbook(prior)
-      const grant: WorkbookGrant = { owner: event.sender, file: resolved, identity, token: randomUUID(),
+      const grant: HistorySourceGrant = { kind, owner: event.sender, file: resolved, identity, token: randomUUID(),
         expires: Date.now() + grantIdleMs, release: () => disposeWorkbook(grant),
         timer: setTimeout(() => disposeWorkbook(grant), grantIdleMs) }
       grant.timer.unref()
@@ -433,13 +474,15 @@ export function registerPonoChartIpc(
       event.sender.once('destroyed', grant.release)
       return { ok: true, selection: { token: grant.token, name: path.basename(resolved) } }
     } catch {
-      return fail('invalid-file', 'The workbook could not be opened.')
+      return fail('invalid-file', 'The local source file could not be opened.')
     } finally {
       event.sender.removeListener('destroyed', stop)
       if (normalization === job) normalization = undefined
       selecting = false
     }
-  })
+  }
+  ipc.handle('hermes:pono-chart:pick-workbook', event => pickHistorySource(event, 'xlsx'))
+  ipc.handle('hermes:pono-chart:pick-mapped-csv', event => pickHistorySource(event, 'mapped-csv'))
 
   ipc.handle('hermes:pono-chart:workbook-metadata', async (event, raw) => {
     if (!permitted(event)) return denied()
@@ -453,7 +496,7 @@ export function registerPonoChartIpc(
     if (typeof workbookToken !== 'string' || (headersRequested && (!chartLabel(sheet, 31) ||
         !integer(headerRow, 1, 1000)))) return fail('invalid-options', 'Header lookup supports rows 1–1000. Enter names manually for later rows.')
     const workbook = workbooks.get(event.sender)
-    if (!workbook || workbook.token !== workbookToken || Date.now() >= workbook.expires) return expired()
+    if (!workbook || workbook.kind !== 'xlsx' || workbook.token !== workbookToken || Date.now() >= workbook.expires) return expired()
     const controller = new AbortController()
     const job = { owner: event.sender, controller, workbook }
     normalization = job
@@ -508,11 +551,66 @@ export function registerPonoChartIpc(
     }
   })
 
+  ipc.handle('hermes:pono-chart:mapped-csv-headers', async (event, raw) => {
+    if (!permitted(event)) return denied()
+    if (active || selecting) return busy()
+    const input = obj(raw)
+    if (!input || Object.keys(input).some(key => !['csvToken','delimiter','headerRow'].includes(key))) {
+      return fail('invalid-options', 'Choose a CSV, delimiter and header row.')
+    }
+    const { csvToken, delimiter, headerRow } = input
+    if (typeof csvToken !== 'string' || (delimiter !== 'comma' && delimiter !== 'semicolon' && delimiter !== 'tab') ||
+        !integer(headerRow, 1, 1000)) return fail('invalid-options', 'Choose explicit delimiter and header row 1–1000.')
+    const source = workbooks.get(event.sender)
+    if (!source || source.kind !== 'mapped-csv' || source.token !== csvToken || Date.now() >= source.expires) return expired()
+    const controller = new AbortController()
+    const job = { owner: event.sender, controller, workbook: source }
+    normalization = job
+    selecting = true
+    const epoch = context
+    const stop = () => controller.abort()
+    event.sender.once('destroyed', stop)
+    const current = () => permitted(event) && context === epoch && workbooks.get(event.sender) === source
+    try {
+      if (!await unchanged(source)) return changed()
+      if (!current()) return expired()
+      if (controller.signal.aborted) return fail('cancelled', 'Header lookup stopped.')
+      const runtime = await options.runtime()
+      if (!current()) return expired()
+      if (!runtime || !path.isAbsolute(runtime.python)) return fail('runtime', 'Local Python is unavailable.')
+      if (!await unchanged(source)) return changed()
+      if (!current()) return expired()
+      if (controller.signal.aborted) return fail('cancelled', 'Header lookup stopped.')
+      const result = await runLocalJson({ runtime, script: path.join(options.skillDir(), 'scripts', 'import_mapped_csv.py'),
+        args: ['inspect-headers', source.file, '--delimiter=' + delimiter, '--header-row=' + headerRow],
+        trustedSiblingImport: true, signal: controller.signal, ms: 12_000, limit: 512 * 1024,
+        failure: stderr => /CSV file changed/i.test(stderr) ? changed() : fail('metadata-unavailable', 'Could not read bounded CSV labels. Enter exact headers manually.') })
+      if (!current()) return expired()
+      if (controller.signal.aborted) return fail('cancelled', 'Header lookup stopped.')
+      if (!result.ok) return result
+      if (!await unchanged(source)) return changed()
+      if (!current()) return expired()
+      if (controller.signal.aborted) return fail('cancelled', 'Header lookup stopped.')
+      const { headers, delimiter: returnedDelimiter, header_row } = result.result
+      if (!Array.isArray(headers) || headers.length < 1 || headers.length > 256 ||
+          headers.some(value => !chartLabel(value, 128)) ||
+          new Set(headers.map(value => value.toLowerCase())).size !== headers.length ||
+          returnedDelimiter !== delimiter || header_row !== headerRow) return fail('invalid-output', 'CSV lookup returned invalid labels.')
+      return { ok: true, metadata: { headers, delimiter, headerRow } }
+    } catch {
+      return fail('metadata-unavailable', 'CSV label lookup failed. Enter exact headers manually.')
+    } finally {
+      event.sender.removeListener('destroyed', stop)
+      if (normalization === job) normalization = undefined
+      selecting = false
+    }
+  })
+
   ipc.handle('hermes:pono-chart:normalize', async (event, raw) => {
     if (!permitted(event)) return denied()
     if (active || selecting) return busy()
     const params = chartVendorOptions(raw)
-    if (!params || (params.vendor !== 'xlsx' && !options.pickVendor)) return fail('invalid-options', 'Choose a supported vendor mapping for local history.')
+    if (!params || (params.vendor !== 'xlsx' && params.vendor !== 'mapped-csv' && !options.pickVendor)) return fail('invalid-options', 'Choose a supported vendor mapping for local history.')
     const controller = new AbortController()
     const job: NonNullable<typeof normalization> = { owner: event.sender, controller }
     normalization = job
@@ -523,11 +621,11 @@ export function registerPonoChartIpc(
     event.sender.once('destroyed', stop)
     let owned: string | undefined
     try {
-      let source: FileGrant | WorkbookGrant
-      let workbook: WorkbookGrant | undefined
-      if (params.vendor === 'xlsx') {
+      let source: FileGrant | HistorySourceGrant
+      let workbook: HistorySourceGrant | undefined
+      if (params.vendor === 'xlsx' || params.vendor === 'mapped-csv') {
         workbook = workbooks.get(event.sender)
-        if (!workbook || workbook.token !== params.workbookToken || Date.now() >= workbook.expires) return expired()
+        if (!workbook || workbook.kind !== params.vendor || workbook.token !== (params.vendor === 'xlsx' ? params.workbookToken : params.csvToken) || Date.now() >= workbook.expires) return expired()
         source = workbook
         job.workbook = workbook
       } else {
@@ -552,13 +650,13 @@ export function registerPonoChartIpc(
       if (!sourceCurrent()) return expired()
       if (controller.signal.aborted) return fail('cancelled', 'History conversion stopped.')
       const result = await runLocalJson({
-        runtime, script: path.join(options.skillDir(), 'scripts', params.vendor === 'xlsx' ? 'import_workbook_bars.py' : 'import_vendor_bars.py'),
-        args: [source.file, ...params.args, '--output=' + target, ...(params.vendor === 'xlsx' ? [] : ['--max-output-rows=250000'])],
-        trustedSiblingImport: true, signal: controller.signal, ms: 120_000, limit: 64 * 1024,
-        failure: stderr => /(?:vendor file|workbook) changed/i.test(stderr) ? changed() : /ambiguous|nonexistent|timezone|tzdata|offset/i.test(stderr)
+        runtime, script: path.join(options.skillDir(), 'scripts', params.vendor === 'xlsx' ? 'import_workbook_bars.py' : params.vendor === 'mapped-csv' ? 'import_mapped_csv.py' : 'import_vendor_bars.py'),
+        args: [source.file, ...params.args, '--output=' + target, ...(params.vendor === 'xlsx' || params.vendor === 'mapped-csv' ? [] : ['--max-output-rows=250000'])],
+        trustedSiblingImport: true, signal: controller.signal, ms: params.vendor === 'mapped-csv' ? 300_000 : 120_000, limit: 64 * 1024,
+        failure: stderr => /(?:vendor file|workbook|CSV file) changed/i.test(stderr) ? changed() : /ambiguous|nonexistent|timezone|tzdata|offset/i.test(stderr)
           ? fail('invalid-time', 'Check the export timezone and add explicit offsets for ambiguous or missing local times.')
-          : /row limit/i.test(stderr)
-            ? fail('source-limit', 'The export has more than 250,000 rows. Export a shorter history file.')
+          : /row limit|exceeds 2,000,000|2,001,000 physical rows/i.test(stderr)
+            ? fail('source-limit', params.vendor === 'mapped-csv' ? 'The custom export exceeds two million input rows. Split the source explicitly.' : 'The export has more than 250,000 rows. Export a shorter history file.')
             : fail('invalid-vendor-data', 'The selected file does not match the vendor mapping.')
       })
       if (!sourceCurrent()) return expired()
@@ -575,11 +673,27 @@ export function registerPonoChartIpc(
           imported.input_time_label !== params.inputTimeLabel || imported.output_time_label !== 'start' ||
           imported.output_timezone !== 'UTC' || imported.drop_last !== (params.closePolicy === 'drop-last') ||
           imported.normalized_csv_written !== true)) return fail('invalid-output', 'The workbook importer returned an invalid mapping receipt.')
-      if (!instant(first) || !instant(last) || Date.parse(last) < Date.parse(first) || !integer(count, 1, 250_000)) {
+      if (params.vendor === 'mapped-csv' && (!imported || imported.vendor !== 'mapped-csv' ||
+          imported.delimiter !== params.delimiter || imported.header_row !== params.headerRow ||
+          imported.timestamp_format !== params.timestampFormat || imported.input_time_label !== params.inputTimeLabel ||
+          imported.output_time_label !== 'start' || imported.output_timezone !== 'UTC' ||
+          imported.drop_last !== (params.closePolicy === 'drop-last') || imported.drop_marked !== (params.closePolicy === 'drop-marked') ||
+          (imported.naive_timezone ?? undefined) !== params.timezone ||
+          (imported.provisional_column ?? undefined) !== params.provisionalColumn ||
+          imported.duplicate_scope !== 'all input data rows' || imported.normalized_csv_written !== true ||
+          result.result.source !== params.sourceLabel || !integer(imported.input_rows, 1, 2_000_000) ||
+          imported.selected_rows !== count || !integer(imported.outside_range_rows, 0, 2_000_000) ||
+          !integer(imported.dropped_last_rows, 0, 1) || !integer(imported.dropped_marked_rows, 0, 2_000_000) ||
+          imported.input_rows !== (count as number) + imported.outside_range_rows + imported.dropped_last_rows + imported.dropped_marked_rows ||
+          (params.rangeStart ? !instant(imported.range_start) || Date.parse(imported.range_start) !== Date.parse(params.rangeStart) : imported.range_start !== null) ||
+          (params.rangeEnd ? !instant(imported.range_end_exclusive) || Date.parse(imported.range_end_exclusive) !== Date.parse(params.rangeEnd as string) : imported.range_end_exclusive !== null))) {
+        return fail('invalid-output', 'Mapped CSV importer returned an invalid receipt.')
+      }
+      if (!instant(first) || !instant(last) || Date.parse(last) < Date.parse(first) || !integer(count, 1, params.vendor === 'mapped-csv' ? 2_000_000 : 250_000)) {
         return fail('invalid-output', 'The vendor importer returned an invalid history receipt.')
       }
       if (process.platform !== 'win32') await chmod(target, 0o400)
-      const grant = await readSelection(target, 256n * 1024n * 1024n)
+      const grant = await readSelection(target, (params.vendor === 'mapped-csv' ? 2048n : 256n) * 1024n * 1024n)
       if (!await unchanged(source)) return changed()
       if (!grant || grant.format !== 'csv' || !sourceCurrent()) return expired()
       if (controller.signal.aborted) return fail('cancelled', 'History conversion stopped.')
@@ -592,7 +706,13 @@ export function registerPonoChartIpc(
         normalization: { originalName, vendor: params.vendor, count, first, last, seconds: params.seconds,
           inputTimeLabel: params.inputTimeLabel, outputTimeLabel: 'start', outputTimezone: 'UTC',
           timezone: params.timezone, closePolicy: params.closePolicy, priceType: params.priceType,
-          volumeColumn: params.volumeColumn, ...(params.vendor === 'xlsx' ? { sheet: params.sheet, headerRow: params.headerRow, dateSystem: imported!.date_system, timestampFormat: params.timestampFormat } : {}) } }
+          volumeColumn: params.volumeColumn, ...(params.vendor === 'mapped-csv' ? {
+            delimiter: params.delimiter, headerRow: params.headerRow, timestampFormat: params.timestampFormat,
+            provisionalColumn: params.provisionalColumn, sourceLabel: params.sourceLabel,
+            rangeStart: imported!.range_start, rangeEnd: imported!.range_end_exclusive,
+            inputRows: imported!.input_rows, outsideRangeRows: imported!.outside_range_rows,
+            droppedLastRows: imported!.dropped_last_rows, droppedMarkedRows: imported!.dropped_marked_rows
+          } : {}), ...(params.vendor === 'xlsx' ? { sheet: params.sheet, headerRow: params.headerRow, dateSystem: imported!.date_system, timestampFormat: params.timestampFormat } : {}) } }
     } catch {
       return fail('invalid-file', 'The vendor history file could not be converted locally.')
     } finally {

@@ -4,6 +4,7 @@ import { type ChartBar, type ChartWindow, type ChartStyle, type DisplayZone, typ
 
 import { ObservedChart } from './observed-chart'
 import { useChartReplay } from './chart-replay'
+import { MappedCsvImport, type MappedCsvMapping, type MappedCsvSelection, type MappedCsvHeaderRequest } from './mapped-csv-import'
 
 type FileGrant = { token: string; name: string; format: 'csv' | 'parquet' }
 type Failure = { ok: false; error: { code: string; message: string } }
@@ -19,9 +20,10 @@ type WorkbookMapping = {
 type VendorMapping = WorkbookMapping
   | { vendor: 'tradingview'; symbol: string; seconds: number; timeLabel: 'start' | 'end'; closePolicy: 'closed' | 'drop-last'; timezone?: string; volumeColumn?: string }
   | { vendor: 'ninjatrader-minute'; symbol: string; priceType: 'last' | 'bid' | 'ask' }
+type HistoryMapping = VendorMapping | MappedCsvMapping
 type NormalizationReceipt = {
   originalName: string
-  vendor: VendorMapping['vendor']
+  vendor: HistoryMapping['vendor']
   count: number
   first: string
   last: string
@@ -30,10 +32,12 @@ type NormalizationReceipt = {
   outputTimeLabel: 'start'
   outputTimezone: 'UTC'
   timezone?: string
-  closePolicy?: 'closed' | 'drop-last'
+  closePolicy?: 'closed' | 'drop-last' | 'drop-marked'
   priceType?: 'last' | 'bid' | 'ask'
   volumeColumn?: string
-  sheet?: string; headerRow?: number; dateSystem?: '1900' | '1904'; timestampFormat?: 'iso' | 'excel-serial'
+  sheet?: string; headerRow?: number; dateSystem?: '1900' | '1904'; timestampFormat?: 'iso' | 'excel-serial' | 'us-24h' | 'us-12h'
+  delimiter?: string; provisionalColumn?: string; sourceLabel?: string; rangeStart?: string | null; rangeEnd?: string | null
+  inputRows?: number; outsideRangeRows?: number; droppedLastRows?: number; droppedMarkedRows?: number
 }
 type Normalize = { ok: true; selection: FileGrant; normalization: NormalizationReceipt } | Failure
 type Request = {
@@ -69,7 +73,9 @@ type ChartBridge = {
   ponoChartPick(): Promise<Pick>
   ponoChartWorkbookMetadata?(options: { workbookToken: string; sheet?: string; headerRow?: number }): Promise<{ ok: true; metadata: WorkbookMetadata } | Failure>
   ponoChartPickWorkbook?(): Promise<{ ok: true; selection: WorkbookSelection } | Failure>
-  ponoChartNormalize?(mapping: VendorMapping): Promise<Normalize>
+  ponoChartPickMappedCsv?(): Promise<{ ok: true; selection: MappedCsvSelection } | Failure>
+  ponoChartMappedCsvHeaders?(request: MappedCsvHeaderRequest): Promise<{ ok: true; metadata: { headers: string[]; delimiter: string; headerRow: number } } | Failure>
+  ponoChartNormalize?(mapping: HistoryMapping): Promise<Normalize>
   ponoChartRelease?(token: string): Promise<boolean>
   ponoChartReload(request: { token: string }): Promise<Pick>
   ponoChartWindow(request: Request): Promise<{ ok: true; result: ChartWindow } | Failure>
@@ -146,13 +152,13 @@ function chartHints(metadata: ChartMetadata) {
   }
 }
 
-function normalizationHints(receipt: NormalizationReceipt, mapping: VendorMapping) {
+function normalizationHints(receipt: NormalizationReceipt, mapping: HistoryMapping) {
   const seconds = mapping.vendor === 'ninjatrader-minute' ? 60 : mapping.seconds
   const first = Date.parse(receipt.first), last = Date.parse(receipt.last)
   if (receipt.vendor !== mapping.vendor || receipt.seconds !== seconds ||
       receipt.outputTimezone !== 'UTC' || receipt.outputTimeLabel !== 'start' ||
       receipt.inputTimeLabel !== (mapping.vendor === 'ninjatrader-minute' ? 'end' : mapping.timeLabel) ||
-      !receipt.originalName || !Number.isSafeInteger(receipt.count) || receipt.count < 1 || receipt.count > 250000 ||
+      !receipt.originalName || !Number.isSafeInteger(receipt.count) || receipt.count < 1 || receipt.count > (mapping.vendor === 'mapped-csv' ? 2000000 : 250000) ||
       !Number.isFinite(first) || !Number.isFinite(last) || last < first ||
       !explicitIso.test(receipt.first) || !explicitIso.test(receipt.last) ||
       !/(Z|\+00:00)$/.test(receipt.first) || !/(Z|\+00:00)$/.test(receipt.last) ||
@@ -161,7 +167,15 @@ function normalizationHints(receipt: NormalizationReceipt, mapping: VendorMappin
       (mapping.vendor === 'ninjatrader-minute' && receipt.priceType !== mapping.priceType) ||
       (mapping.vendor === 'xlsx' && (receipt.sheet !== mapping.sheet || receipt.headerRow !== mapping.headerRow ||
         receipt.timestampFormat !== mapping.timestampFormat || (receipt.dateSystem !== '1900' && receipt.dateSystem !== '1904') ||
-        (mapping.dateSystem && receipt.dateSystem !== mapping.dateSystem)))) return null
+        (mapping.dateSystem && receipt.dateSystem !== mapping.dateSystem))) ||
+      (mapping.vendor === 'mapped-csv' && (receipt.delimiter !== mapping.delimiter || receipt.headerRow !== mapping.headerRow ||
+        receipt.timestampFormat !== mapping.timestampFormat || receipt.sourceLabel !== mapping.sourceLabel ||
+        receipt.provisionalColumn !== mapping.provisionalColumn ||
+        !Number.isSafeInteger(receipt.inputRows) || (receipt.inputRows ?? 0) < receipt.count || (receipt.inputRows ?? 0) > 2000000 ||
+        ![receipt.outsideRangeRows, receipt.droppedLastRows, receipt.droppedMarkedRows].every(n => Number.isSafeInteger(n) && (n ?? -1) >= 0) ||
+        receipt.inputRows !== receipt.count + receipt.outsideRangeRows! + receipt.droppedLastRows! + receipt.droppedMarkedRows! ||
+        (mapping.rangeStart ? !receipt.rangeStart || Date.parse(receipt.rangeStart) !== Date.parse(mapping.rangeStart) : receipt.rangeStart !== null) ||
+        (mapping.rangeEnd ? !receipt.rangeEnd || Date.parse(receipt.rangeEnd) !== Date.parse(mapping.rangeEnd) : receipt.rangeEnd !== null)))) return null
   const recent = Math.max(first, last - (pageLimit - 1) * seconds * 1000)
   return { symbol: mapping.symbol, confirmed: seconds, measured: seconds, start: new Date(recent).toISOString(),
     end: new Date(last + seconds * 1000).toISOString(), count: receipt.count }
@@ -182,6 +196,7 @@ export function PriceChart() {
   const [manualHeaders, setManualHeaders] = useState(false)
   const [metadataNote, setMetadataNote] = useState('')
   const [timestampFormat, setTimestampFormat] = useState('')
+  const [mappedCsv, setMappedCsv] = useState<MappedCsvSelection | null>(null)
   const [normalization, setNormalization] = useState<NormalizationReceipt | null>(null)
   const [pending, setPending] = useState<{ grant: FileGrant; hint: NonNullable<ReturnType<typeof chartHints>>; normalization: NormalizationReceipt } | null>(null)
   const [hint, setHint] = useState<ReturnType<typeof chartHints>>(null)
@@ -192,7 +207,7 @@ export function PriceChart() {
   const [snapshot, setSnapshot] = useState<ChartWindow | null>(null)
   const [request, setRequest] = useState<Request | null>(null)
   const [previous, setPrevious] = useState<string[]>([])
-  const [activity, setActivity] = useState<'pick' | 'load' | 'normalize' | 'metadata' | null>(null)
+  const [activity, setActivity] = useState<'pick' | 'load' | 'normalize' | 'normalize-mapped' | 'metadata' | null>(null)
   const [progress, setProgress] = useState<'indexing' | 'loading' | 'idle'>('idle')
   const busy = Boolean(activity)
   const replay = useChartReplay(snapshot, busy)
@@ -202,11 +217,13 @@ export function PriceChart() {
   const managed = useRef<string | null>(null)
   const pendingToken = useRef<string | null>(null)
   const workbookToken = useRef<string | null>(null)
+  const mappedCsvToken = useRef<string | null>(null)
   const releaseManaged = useCallback((token: string | null) => {
     if (token) void native?.ponoChartRelease?.(token).catch(() => {})
     if (managed.current === token) managed.current = null
     if (pendingToken.current === token) pendingToken.current = null
     if (workbookToken.current === token) workbookToken.current = null
+    if (mappedCsvToken.current === token) mappedCsvToken.current = null
   }, [native])
 
   useEffect(() => {
@@ -216,6 +233,8 @@ export function PriceChart() {
       releaseManaged(managed.current)
       releaseManaged(pendingToken.current)
       releaseManaged(workbookToken.current)
+      releaseManaged(mappedCsvToken.current)
+      setMappedCsv(null)
       setWorkbook(null)
       setWorkbookMeta(null)
       setWorkbookSheet('')
@@ -241,6 +260,7 @@ export function PriceChart() {
       releaseManaged(managed.current)
       releaseManaged(pendingToken.current)
       releaseManaged(workbookToken.current)
+      releaseManaged(mappedCsvToken.current)
       void native?.ponoChartCancel?.().catch(() => {})
     }
   }, [native, releaseManaged])
@@ -332,6 +352,54 @@ export function PriceChart() {
       (value.headers === undefined || labels(value.headers, 128))
   }
 
+  function clearMappedCsv() {
+    releaseManaged(mappedCsvToken.current)
+    setMappedCsv(null)
+  }
+
+  async function chooseMappedCsv() {
+    if (busy || !native?.ponoChartPickMappedCsv) return
+    const current = ++active.current
+    setActivity('pick')
+    setError(null)
+    try {
+      const response = await native.ponoChartPickMappedCsv()
+      if (current !== active.current) {
+        if (response.ok) releaseManaged(response.selection.token)
+        return
+      }
+      if (response.ok) {
+        clearWorkbook()
+        releaseManaged(mappedCsvToken.current)
+        mappedCsvToken.current = response.selection.token
+        setMappedCsv(response.selection)
+      } else if (response.error.code !== 'cancelled') setError(response.error)
+    } catch {
+      if (current === active.current) setError({ code: 'unavailable', message: 'Could not select the custom CSV.' })
+    } finally {
+      if (current === active.current) setActivity(null)
+    }
+  }
+
+  async function readMappedHeaders(request: MappedCsvHeaderRequest) {
+    if (busy || !native?.ponoChartMappedCsvHeaders || mappedCsv?.token !== request.csvToken) return null
+    const current = ++active.current
+    setActivity('metadata')
+    setError(null)
+    try {
+      const response = await native.ponoChartMappedCsvHeaders(request)
+      if (current !== active.current || !response.ok) return null
+      const { headers, delimiter, headerRow } = response.metadata
+      return Array.isArray(headers) && headers.length > 0 && headers.length <= 256 &&
+        headers.every(label => typeof label === 'string' && label.length > 0 && label.length <= 128) &&
+        delimiter === request.delimiter && headerRow === request.headerRow ? headers : null
+    } catch {
+      return null
+    } finally {
+      if (current === active.current) setActivity(null)
+    }
+  }
+
   async function chooseWorkbook() {
     if (busy || !native?.ponoChartPickWorkbook) return
     const current = ++active.current
@@ -344,6 +412,7 @@ export function PriceChart() {
         return
       }
       if (response.ok) {
+        clearMappedCsv()
         releaseManaged(workbookToken.current)
         workbookToken.current = response.selection.token
         setWorkbook(response.selection)
@@ -460,8 +529,13 @@ export function PriceChart() {
       }
       mapping = { vendor, symbol, priceType }
     }
+    await convertHistory(mapping)
+  }
+
+  async function convertHistory(mapping: HistoryMapping) {
+    if (busy || !native?.ponoChartNormalize) return
     const current = ++active.current
-    setActivity('normalize')
+    setActivity(mapping.vendor === 'mapped-csv' ? 'normalize-mapped' : 'normalize')
     setError(null)
     try {
       const response = await native.ponoChartNormalize(mapping)
@@ -473,9 +547,8 @@ export function PriceChart() {
         if (response.error.code !== 'cancelled') setError(response.error)
         return
       }
-      if (mapping.vendor === 'xlsx') {
-        clearWorkbook()
-      }
+      if (mapping.vendor === 'xlsx') clearWorkbook()
+      if (mapping.vendor === 'mapped-csv') clearMappedCsv()
       // Native conversion stages a separate token. Keep the active chart and
       // its navigation until an explicit first window succeeds.
       releaseManaged(pendingToken.current)
@@ -648,11 +721,11 @@ export function PriceChart() {
         </button>
         {activity === 'pick' && <span role="status">Opening the file picker…</span>}
         {activity === 'metadata' && <>
-          <span role="status">Reading workbook labels locally…</span>
+          <span role="status">Reading local file labels…</span>
           {native?.ponoChartCancel && <button className={action} type="button" onClick={() => void native.ponoChartCancel?.().catch(() => false)}>Cancel label lookup</button>}
         </>}
-        {activity === 'normalize' && <>
-          <span role="status">Choosing or converting the local vendor history…</span>
+        {(activity === 'normalize' || activity === 'normalize-mapped') && <>
+          <span role="status">{activity === 'normalize-mapped' ? 'Scanning and validating custom CSV locally. Large histories may take several minutes…' : 'Choosing or converting the local vendor history…'}</span>
           {native?.ponoChartCancel && <button className={action} type="button" onClick={() => void native.ponoChartCancel?.().catch(() => false)}>Cancel conversion</button>}
         </>}
         {activity === 'load' && (
@@ -675,6 +748,9 @@ export function PriceChart() {
         )}
       </div>
       {!canPick && <p>Opening a CSV or Parquet file requires the desktop app.</p>}
+      {canNormalize && native?.ponoChartPickMappedCsv && native.ponoChartMappedCsvHeaders && <MappedCsvImport
+        key={mappedCsv?.token ?? 'no-csv'} selection={mappedCsv} busy={busy}
+        onPick={chooseMappedCsv} onClear={clearMappedCsv} onReadHeaders={readMappedHeaders} onConvert={convertHistory} />}
       {canNormalize && (
         <details>
           <summary>{native?.ponoChartPickWorkbook ? 'Import TradingView, NinjaTrader or Excel history' : 'Import TradingView or NinjaTrader history'}</summary>
@@ -755,11 +831,15 @@ export function PriceChart() {
       {pending && (
         <section className="pono-workbench-form" aria-label="Vendor normalization preview">
           <h4>Review converted history</h4>
-          <p><strong>{pending.normalization.originalName}</strong> · {pending.normalization.vendor === 'tradingview' ? 'TradingView chart CSV' : pending.normalization.vendor === 'xlsx' ? 'Excel price workbook' : 'NinjaTrader Historical Minute TXT'}</p>
+          <p><strong>{pending.normalization.originalName}</strong> · {pending.normalization.vendor === 'tradingview' ? 'TradingView chart CSV' : pending.normalization.vendor === 'xlsx' ? 'Excel price workbook' : pending.normalization.vendor === 'mapped-csv' ? 'Custom mapped CSV' : 'NinjaTrader Historical Minute TXT'}</p>
           {pending.normalization.vendor === 'xlsx' && <p>Worksheet: {pending.normalization.sheet} · Header row {pending.normalization.headerRow} · Excel date system {pending.normalization.dateSystem} · {pending.normalization.timestampFormat}</p>}
+          {pending.normalization.vendor === 'mapped-csv' && <>
+            <p>Validated {pending.normalization.inputRows} input rows · {pending.normalization.outsideRangeRows} outside range · {(pending.normalization.droppedLastRows ?? 0) + (pending.normalization.droppedMarkedRows ?? 0)} explicitly dropped.</p>
+            <p>Source label: {pending.normalization.sourceLabel}{pending.normalization.rangeStart && ` · Requested bar-start range ${pending.normalization.rangeStart} to ${pending.normalization.rangeEnd} (exclusive)`}</p>
+          </>}
           <p>{pending.normalization.count} normalized bars · {pending.normalization.seconds}s interval · original bar {pending.normalization.inputTimeLabel} → UTC bar starts.</p>
           <p>First: {pending.normalization.first} · Last: {pending.normalization.last} (normalized UTC starts).</p>
-          <p>{pending.normalization.closePolicy === 'drop-last' ? 'Last bar omitted.' : pending.normalization.closePolicy === 'closed' ? 'All bars declared closed.' : `Price type: ${pending.normalization.priceType}.`}
+          <p>{pending.normalization.closePolicy === 'drop-last' ? 'Last bar omitted.' : pending.normalization.closePolicy === 'closed' ? 'All bars declared closed.' : pending.normalization.closePolicy === 'drop-marked' ? 'Explicitly marked provisional bars omitted.' : `Price type: ${pending.normalization.priceType}.`}
             {pending.normalization.timezone && ` Naive timestamps: ${pending.normalization.timezone}.`}{pending.normalization.volumeColumn && ` Volume: ${pending.normalization.volumeColumn}.`}
           </p>
           <p>The converted copy is temporary and read-only; the chart request below is prefilled with the most recent available interval (up to 360 wall-clock slots). Review it and choose Load chart window. Your working chart stays open until the new chart loads successfully. Repeat conversion to incorporate changes to the original export.</p>
@@ -800,7 +880,7 @@ export function PriceChart() {
               />
             </label>
             <label>
-              Source label (optional) <input name="source" maxLength={128} defaultValue={displayRequest?.source ?? (displayNormalization ? displayNormalization.vendor === 'tradingview' ? 'TradingView chart CSV' : displayNormalization.vendor === 'xlsx' ? 'Excel price workbook' : `NinjaTrader Historical Minute (${displayNormalization.priceType})` : '')} placeholder="Label this file's source" />
+              Source label (optional) <input name="source" maxLength={128} defaultValue={displayRequest?.source ?? (displayNormalization ? displayNormalization.vendor === 'tradingview' ? 'TradingView chart CSV' : displayNormalization.vendor === 'xlsx' ? 'Excel price workbook' : displayNormalization.vendor === 'mapped-csv' ? displayNormalization.sourceLabel ?? 'Custom mapped CSV' : `NinjaTrader Historical Minute (${displayNormalization.priceType})` : '')} placeholder="Label this file's source" />
             </label>
             <label>
               File bar interval (seconds){' '}

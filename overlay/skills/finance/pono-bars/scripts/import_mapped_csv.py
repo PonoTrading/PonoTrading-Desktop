@@ -6,6 +6,7 @@ import os
 import re
 import sqlite3
 import stat
+import sys
 import tempfile
 import unicodedata
 from contextlib import closing
@@ -188,6 +189,48 @@ def mapped_rows(stream, args, bounds, stats, seen):
         stats['dropped_last_rows'] = 1
 
 
+def inspect_headers():
+    p = argparse.ArgumentParser(description='Read only explicit CSV text headers')
+    p.add_argument('file', type=Path)
+    p.add_argument('--delimiter', required=True, choices=tuple(DELIMITERS))
+    p.add_argument('--header-row', required=True, type=int)
+    args = p.parse_args(sys.argv[2:])
+    if not 1 <= args.header_row <= 1000 or args.file.suffix.lower() != '.csv':
+        p.error('Choose a CSV and header row from 1 to 1000')
+    try:
+        initial = args.file.lstat()
+        if not stat.S_ISREG(initial.st_mode) or not 0 < initial.st_size <= MAX_INPUT_BYTES:
+            raise ValueError('Choose a regular CSV file up to 2 GiB')
+        before = identity(initial)
+        def opener(name, flags):
+            return os.open(name, flags | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+        with open(args.file, 'rb', opener=opener) as f:
+            opened = identity(os.fstat(f.fileno()))
+            if not same_open_source(before, opened) or identity(args.file.lstat()) != before:
+                raise ValueError('CSV file changed before reading')
+            selected = None
+            for number, values in rows(f, DELIMITERS[args.delimiter]):
+                # Bound this metadata read to 8 MiB of physical records even
+                # with a user-selected preamble. No chart-price rows returned.
+                if f.tell() > 8 * MIB:
+                    raise ValueError('Header lookup exceeds 8 MiB budget; map names manually')
+                if number == args.header_row:
+                    selected = [value.strip() for value in values]
+                    break
+            if not selected or len(selected) > 256 or len(set(value.casefold() for value in selected)) != len(selected):
+                raise ValueError('Header lookup requires unique text labels (up to 256); map names manually')
+            for value in selected:
+                if (not value or len(value) > 128 or NUMBER.fullmatch(value) or
+                        re.match(r'^\d{4}-\d{2}-\d{2}|^\d{1,2}/\d{1,2}/\d{4}',value) or
+                        any(unicodedata.category(ch).startswith('C') or unicodedata.category(ch) in ('Zl','Zp') for ch in value)):
+                    raise ValueError('Selected row must contain literal text headers, not price/date values')
+            if identity(os.fstat(f.fileno())) != opened or identity(args.file.lstat()) != before:
+                raise ValueError('CSV file changed while reading')
+        print(json.dumps(dict(headers=selected, delimiter=args.delimiter, header_row=args.header_row),allow_nan=False))
+    except (ValueError, TypeError, OSError, OverflowError, csv.Error) as err:
+        p.error(str(err))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('file', type=Path)
@@ -262,4 +305,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == 'inspect-headers':
+        inspect_headers()
+    else:
+        main()

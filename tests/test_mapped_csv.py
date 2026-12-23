@@ -120,6 +120,14 @@ class MappedCSV(unittest.TestCase):
         self.assertEqual(out.returncode,2)
         self.assertEqual(self.output.read_bytes(),b'existing')
 
+    def test_bounded_header_metadata_never_returns_price_row(self):
+        self.fixture([record(0,'2026-06-01T09:30:00','2026-06-01T09:35:00')])
+        args=[sys.executable,str(SCRIPT),'inspect-headers',str(self.source),'--delimiter','comma','--header-row']
+        self.assertEqual(self.success(subprocess.run(args+['1'],capture_output=True,text=True)),
+                         {'headers':WIDE,'delimiter':'comma','header_row':1})
+        self.reject(subprocess.run(args+['2'],capture_output=True,text=True),'text labels')
+        self.assertFalse(self.output.exists())
+
     def test_large_record_and_multiline_rejected(self):
         self.fixture([record(0,'2026-06-01T09:30:00','2026-06-01T09:35:00')])
         with self.source.open('ab') as f: f.write(b'x'*(1024*1024+1))

@@ -39,6 +39,7 @@ function fixture(dir: string, file: string) {
     expectedUrl: () => doc,
     isWindowTrusted: event => event.sender === owner.sender || event.sender === secondary.sender,
     pick: async () => { picks++; beforePickerReturns(); return nextPick },
+    pickMappedCsv: async () => { picks++; beforePickerReturns(); return nextPick },
     pickWorkbook: async () => { picks++; beforePickerReturns(); return nextPick },
     pickVendor: async () => { picks++; beforePickerReturns(); return nextPick },
     skillDir: () => dir,
@@ -509,5 +510,75 @@ with zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED) as z:
   } finally {
     u.invalidate()
     await rm(work, { recursive: true, force: true })
+  }
+})
+
+test('mapped wide CSV uses native selected grant, bounded headers, inclusive UTC window and transactional preview', async () => {
+  const work = await mkdtemp(path.join(os.tmpdir(), 'pono-wide-csv-chart-'))
+  const a = path.join(work, 'a.csv'), b = path.join(work, 'wide.csv')
+  await writeFile(a, 'time,open,high,low,close,volume\n2025-06-03T13:30:00Z,100,102,99,101,10\n2025-06-03T13:35:00Z,101,103,100,102,20\n')
+  const headers = 'bar_index,time,open,high,low,close,volume,median,range,body,upper_wick,lower_wick,volume_per_range,is_provisional,daily_status,daily_atr_percent,daily_direction,prior_daily_median,daily_median_side,trading_day,trading_day_source,bar_start_new_york,bar_end_new_york'.split(',')
+  const row = (i: number, start: string, end: string, mark: string) => [i,end+'.0000000',200,205,199,201,11,202,6,1,4,1,2,mark,'done',4,'up',200,'above','2025-06-03','fixture',start,end]
+  await writeFile(b, '\uFEFF' + [headers,row(0,'2025-06-03T09:30:00','2025-06-03T09:35:00','0'),row(1,'2025-06-03T09:35:00','2025-06-03T09:40:00','0'),row(2,'2025-06-03T09:40:00','2025-06-03T09:45:00','1')]
+    .map(values => values.map(value => '"' + value + '"').join(',')).join('\r\n')+'\r\n')
+  const original = await readFile(b)
+  const u = fixture(skillDir, a)
+  const mapping = { vendor: 'mapped-csv', delimiter: 'comma', headerRow: 1, symbol: 'MNQ', seconds: 300,
+    timestampFormat: 'iso', timestampColumn: 'bar_start_new_york', timeLabel: 'start', timezone: 'America/New_York',
+    openColumn: 'open', highColumn: 'high', lowColumn: 'low', closeColumn: 'close', volumeColumn: 'volume',
+    provisionalColumn: 'is_provisional', closePolicy: 'drop-marked', sourceLabel: 'Synthetic unadjusted',
+    rangeStart: '2025-06-03T13:30:00Z', rangeEnd: '2025-06-03T13:40:00Z' }
+  try {
+    const prior = await u.call('pick')
+    const query = { ...opts, seconds: 300, token: prior.selection.token, end: '2025-06-03T13:40:00Z', limit: 1 }
+    assert.equal((await u.call('inspect', { token: query.token })).ok, true)
+    const first = await u.call('window', query)
+    const later = { ...query, start: first.result.next_start }
+    const second = await u.call('window', later)
+    assert.equal(second.result.bars[0].close,102)
+    u.setPick(b)
+    const selected = await u.call('pick-mapped-csv')
+    assert.equal(selected.ok,true,JSON.stringify(selected))
+    assert.equal(selected.selection.name,'wide.csv')
+    assert.ok(!JSON.stringify(selected).includes(work))
+    const csvToken = selected.selection.token
+    const headerQuery = { csvToken, delimiter: 'comma', headerRow: 1 }
+    assert.equal((await u.call('mapped-csv-headers', headerQuery, u.secondary)).error.code,'selection-expired')
+    assert.equal((await u.call('mapped-csv-headers', { ...headerQuery, file: b })).error.code,'invalid-options')
+    assert.deepEqual(await u.call('mapped-csv-headers',headerQuery),{ok:true,metadata:{headers,delimiter:'comma',headerRow:1}})
+    assert.equal((await u.call('mapped-csv-headers',{...headerQuery,headerRow:2})).ok,false)
+    assert.equal((await u.call('normalize',{...mapping,csvToken,file:b})).error.code,'invalid-options')
+    assert.equal((await u.call('normalize',{...mapping,csvToken},u.secondary)).error.code,'selection-expired')
+    const conversion = u.call('normalize',{...mapping,csvToken})
+    assert.equal(await u.call('cancel'),true)
+    assert.equal((await conversion).error.code,'cancelled')
+    assert.deepEqual(await u.call('window',later),second)
+    const preview = await u.call('normalize',{...mapping,csvToken})
+    assert.equal(preview.ok,true,JSON.stringify(preview))
+    assert.equal(preview.normalization.count,2)
+    assert.equal(preview.normalization.inputRows,3)
+    assert.equal(preview.normalization.droppedMarkedRows,1)
+    assert.equal(preview.normalization.first,'2025-06-03T13:30:00+00:00')
+    assert.deepEqual(await u.call('window',later),second)
+    assert.equal(await u.call('release',preview.selection.token),true)
+    assert.deepEqual(await u.call('window',query),first)
+    const again = await u.call('pick-mapped-csv')
+    const next = await u.call('normalize',{...mapping,csvToken:again.selection.token})
+    assert.equal(next.ok,true,JSON.stringify(next))
+    const bQuery = { ...query, token: next.selection.token }
+    assert.equal((await u.call('window',{...bQuery,symbol:'WRONG'})).ok,false)
+    assert.deepEqual(await u.call('window',later),second)
+    const good = await u.call('window',bQuery)
+    assert.equal(good.ok,true,JSON.stringify(good))
+    assert.equal(good.result.bars[0].high,205)
+    assert.equal(good.result.bars[0].volume,11)
+    assert.equal((await u.call('window',query)).error.code,'selection-expired')
+    const stale = await u.call('pick-mapped-csv')
+    u.invalidate()
+    assert.equal((await u.call('mapped-csv-headers',{...headerQuery,csvToken:stale.selection.token})).error.code,'selection-expired')
+    assert.deepEqual(await readFile(b),original)
+  } finally {
+    u.invalidate()
+    await rm(work,{recursive:true,force:true})
   }
 })
