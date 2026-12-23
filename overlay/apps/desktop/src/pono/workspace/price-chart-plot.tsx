@@ -1,5 +1,7 @@
 import { type KeyboardEvent, type PointerEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
+import { levelColor, type Level } from './chart-levels'
+
 export type ChartBar = {
   timestamp: string
   open: number | string
@@ -64,13 +66,15 @@ export function PriceChartPlot({
   style,
   setStyle,
   zone,
-  setZone
+  setZone, referenceLevels = [], replaying = false
 }: {
   data: ChartWindow
   style: ChartStyle
   setStyle(style: ChartStyle): void
   zone: DisplayZone
   setZone(zone: DisplayZone): void
+  referenceLevels?: Level[]
+  replaying?: boolean
 }) {
   const visiblePage = useMemo<View>(
     () => [Date.parse(data.start), Date.parse(data.end_exclusive)],
@@ -345,13 +349,13 @@ export function PriceChartPlot({
           <span>{study.history === 'window-local' ? 'Page-only warm-up · resets at gaps/partial bars' : `Warm-up uses ${study.preceding_complete} earlier complete bars; resets at gaps/partial bars`}</span>
         </div>
       )}
-      <div className="pono-workbench-actions pono-chart-level-controls" aria-label="Manual price levels">
+      {!replaying && <div className="pono-workbench-actions pono-chart-level-controls" aria-label="Manual price levels">
         <label>Price level <input aria-label="Price level" type="number" step="any" value={levelInput} onChange={event => setLevelInput(event.target.value)} /></label>
         <button type="button" className="pono-workbench-action" disabled={!levelReady} onClick={() => { setLevels(current => [...current, parsedLevel]); setLevelInput('') }}>Add level</button>
         {levels.map(level => <button type="button" className="pono-workbench-action" key={level} onClick={() => setLevels(current => current.filter(value => value !== level))} aria-label={`Remove level ${level}`}>{prices.format(level)}{level > upper || level < lower ? ' (outside view)' : ''} ×</button>)}
         {levels.length > 0 && <button type="button" className="pono-workbench-action" onClick={() => setLevels([])}>Clear levels</button>}
         <span>Levels apply to this chart page only.</span>
-      </div>
+      </div>}
       <div className="pono-chart-readout">
         <strong>{detailClock.format(new Date(shownTime))}</strong>{' '}
         {readout ? (
@@ -440,9 +444,13 @@ export function PriceChartPlot({
             ))}
             {style === 'line' && <path className="pono-chart-close-line" data-testid="close-line" d={closeLine.join('')} fill="none" />}
             {(['sma', 'ema'] as const).filter(enabled).map(key => <path key={key} data-testid={`study-${key}`} className={`pono-study-line pono-study-${key}`} d={indicatorPath(key, y)} fill="none" />)}
-            {levels.map(level => level >= lower && level <= upper && <g key={level} className="pono-chart-level" data-level={level}>
+            {!replaying && levels.map(level => level >= lower && level <= upper && <g key={level} className="pono-chart-level" data-level={level}>
               <line x1={left} x2={right} y1={y(level)} y2={y(level)} />
               <text x={left + 8} y={Math.max(top + 12, y(level) - 4)}>{prices.format(level)}</text>
+            </g>)}
+            {!replaying && referenceLevels.filter(level => level.price >= lower && level.price <= upper).map(level => <g key={level.label} data-testid="reference-level-line" data-level={level.price} className="pono-chart-reference-level">
+              <line x1={left} x2={right} y1={y(level.price)} y2={y(level.price)} stroke={levelColor(level)} strokeDasharray="7 4" />
+              <text x={left + 8} y={Math.max(top + 12, y(level.price) - 4)} style={{fill:levelColor(level)}}>{level.label} · {String(level.price)}</text>
             </g>)}
           </g>
           {showVolume && (

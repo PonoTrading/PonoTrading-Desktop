@@ -100,3 +100,13 @@ describe('Observed-bar chart', () => {
     expect(mocks.dispose).toHaveBeenCalledTimes(1)
   })
 })
+it('renders exact locked reference lines separately from drawings and removes on masking', () => {
+  const levels = [{label:'Midpoint',price:100.123456789},{label:'Projection',price:999999}]
+  const view = render(<ObservedChart engine={engine} data={sample} zone="UTC" setZone={vi.fn()} referenceLevels={levels} />)
+  expect(mocks.instance.createOverlay).toHaveBeenLastCalledWith(levels.map(level => expect.objectContaining({
+    name:'ponoReferenceLevel', groupId:'pono-reference-levels',lock:true,extendData:level,
+    points:[{timestamp:start+60000,value:level.price}]
+  })))
+  view.rerender(<ObservedChart engine={engine} data={sample} zone="UTC" setZone={vi.fn()} />)
+  expect(mocks.instance.removeOverlay).toHaveBeenCalledWith({groupId:'pono-reference-levels'})
+})

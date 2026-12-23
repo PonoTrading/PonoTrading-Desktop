@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 
+import { writeClipboardText } from '@/lib/clipboard'
+
 type Role = 'bars' | 'schedule' | 'openings'
 type Selection = { token: string; name: string; format: string }
 type Failure = { ok: false; error: { code: string; message: string } }
@@ -40,6 +42,7 @@ export function MarketStructurePanel() {
   const [result, setResult] = useState<Study | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [copyNotice, setCopyNotice] = useState('')
   const current = useRef(0)
   useEffect(() => {
     const off = bridge?.onPonoSessionStudyInvalidated?.(() => {
@@ -122,6 +125,14 @@ export function MarketStructurePanel() {
         <summary>{row.session} — {row.coverage} ({row.observed_count}/{row.expected_count})</summary>
         {Object.entries(row.references).map(([name, ref]) => <div key={name}>
           <h4>{referenceLabels[name]} · {describe(ref.status)} {ref.reference_session ?? ''}</h4>
+          {ref.status === 'eligible' && ref.levels && ref.reference_session && <button type="button" className={action} onClick={async () => {
+            try {
+              await writeClipboardText(JSON.stringify({symbol: result.symbol, chartSource: '', referenceSource: selected.bars?.name ?? '',
+                series: '', referenceSession: ref.reference_session + ' · ' + timezone + ' · ' + referenceLabels[name], studySession: row.session + ' · ' + timezone,
+                levels: Object.entries(ref.levels!).map(([label,price]) => ({label:describe(label),price}))}, null, 2))
+              setCopyNotice('Level set copied. In Price History, paste it and fill in the chart source and exact series before applying.')
+            } catch { setCopyNotice('Clipboard unavailable.') }
+          }}>Copy reference level set</button>}
           {ref.levels && <div className="pono-workbench-table-wrap"><table className="pono-workbench-table"><thead><tr><th>Level</th><th>Price</th><th>Span / strict straddle bars</th>
             <th>Upper / lower excursion bars</th><th>First span ET (bar start)</th></tr></thead>
             <tbody>{Object.entries(ref.levels).map(([level, price]) => {
@@ -133,6 +144,7 @@ export function MarketStructurePanel() {
             })}</tbody></table></div>}
         </div>)}
       </details>)}
+      <p role="status">{copyNotice}</p>
       <p>Bar conditions do not establish intrabar order, traded prices, fills or actual liquidity sweeps. Incomplete comparisons are unavailable, not zero.</p>
       <div className="pono-workbench-actions">
         <button className={action} disabled={busy || result.offset === 0} onClick={() => void run(Math.max(0,result.offset-10))}>Previous page</button>

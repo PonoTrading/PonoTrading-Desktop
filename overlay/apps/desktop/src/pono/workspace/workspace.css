@@ -402,3 +402,5 @@
   display: block;
   margin-top: 0.35rem;
 }
+
+.pono-chart-reference-level { pointer-events: none; }

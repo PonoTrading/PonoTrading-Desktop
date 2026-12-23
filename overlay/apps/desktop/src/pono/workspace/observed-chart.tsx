@@ -1,7 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { dispose, init, type Chart, type KLineData, type Period } from 'klinecharts'
+import { dispose, init, registerOverlay, type Chart, type KLineData, type Period } from 'klinecharts'
 import type { ChartBar, ChartWindow, DisplayZone } from './price-chart-plot'
 
+import { levelColor, type Level } from './chart-levels'
+
+const REFERENCE = 'pono-reference-levels'
+registerOverlay<Level>({ name: 'ponoReferenceLevel', totalStep: 2, needDefaultPointFigure: false,
+  needDefaultXAxisFigure: false, needDefaultYAxisFigure: false,
+  createPointFigures: ({coordinates, bounding, overlay}) => {
+    const y = coordinates[0]?.y
+    if (y === undefined || y < 0 || y > bounding.height) return []
+    return [{type:'line', attrs:{coordinates:[{x:0,y},{x:bounding.width,y}]}, ignoreEvent:true},
+      {type:'text', attrs:{x:8,y:Math.max(12,y-4),text:overlay.extendData.label + ' · ' + String(overlay.extendData.price),baseline:'bottom'},
+        styles:{color:levelColor(overlay.extendData)}, ignoreEvent:true}]
+  }
+})
 const DRAWINGS = 'pono-page-drawings'
 const GAPS = 'pono-page-gaps'
 const action = 'pono-workbench-action'
@@ -82,9 +95,10 @@ const tools = [
 type CanvasEngine = { init: typeof init; dispose: typeof dispose }
 const nativeEngine: CanvasEngine = { init, dispose }
 
-export function ObservedChart({ data, zone, setZone, engine = nativeEngine }: {
+export function ObservedChart({ data, zone, setZone, referenceLevels, engine = nativeEngine }: {
   data: ChartWindow
   zone: DisplayZone
+  referenceLevels?: Level[]
   setZone: (zone: DisplayZone) => void
   // Dependency seam for isolated component tests; PriceChart always uses the fixed packaged engine.
   engine?: CanvasEngine
@@ -186,6 +200,22 @@ export function ObservedChart({ data, zone, setZone, engine = nativeEngine }: {
 
   useEffect(() => { chart.current?.setTimezone(zone) }, [zone, page])
   useEffect(() => { chart.current?.setStyles({ candle: { type: style === 'ohlc' ? 'ohlc' : 'candle_solid' } }) }, [style, page])
+
+  useEffect(() => {
+    const current = chart.current
+    if (!current || !ready || !page || !referenceLevels?.length) return
+    const ids = current.createOverlay(referenceLevels.map(level => ({
+      name: 'ponoReferenceLevel', groupId: REFERENCE, paneId: 'candle_pane',
+      points: [{timestamp: page.bars[0].timestamp, value: level.price}],
+      lock: true, extendData: level, onRightClick: event => event.preventDefault?.(),
+      styles: { line: { color: levelColor(level), style: 'dashed', size: 1, dashedValue: [7,4] } }
+    })))
+    if (!Array.isArray(ids) || ids.length !== referenceLevels.length || ids.some(id => !id)) {
+      current.removeOverlay({groupId:REFERENCE})
+      setError('Reference level overlays unavailable in this renderer. Use strict-time chart.')
+    }
+    return () => { if (chart.current === current) current.removeOverlay({groupId:REFERENCE}) }
+  }, [referenceLevels, ready, page])
 
   const draw = (name: string, label: string) => {
     const current = chart.current

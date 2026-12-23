@@ -3,6 +3,7 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { type ChartBar, type ChartWindow, type ChartStyle, type DisplayZone, type IndicatorPeriods, PriceChartPlot } from './price-chart-plot'
 
 import { ObservedChart } from './observed-chart'
+import { ChartLevels, type LevelSet } from './chart-levels'
 import { useChartReplay } from './chart-replay'
 import { MappedCsvImport, type MappedCsvMapping, type MappedCsvSelection, type MappedCsvHeaderRequest } from './mapped-csv-import'
 
@@ -212,6 +213,9 @@ export function PriceChart() {
   const busy = Boolean(activity)
   const replay = useChartReplay(snapshot, busy)
   const displayed = replay.data
+  const [reference, setReference] = useState<{ page: ChartWindow; set: LevelSet } | null>(null)
+  const referenceSet = !replay.active && reference?.page === snapshot ? reference?.set ?? null : null
+  useEffect(() => { setReference(null) }, [snapshot])
   const [error, setError] = useState<Failure['error'] | null>(null)
   const active = useRef(0)
   const managed = useRef<string | null>(null)
@@ -974,16 +978,21 @@ export function PriceChart() {
             </>}
           </div>
           {replay.active && <p role="status">Page-local study playback: {replay.active.count} revealed bars. Advances to the next recorded candle, preserving timestamps and gaps. Coverage and studies reflect only the revealed prefix. Drawings and viewport reset when stepping. No simulated trades or fills.</p>}
+          {replay.active ? <p>Reference price levels are hidden during replay to prevent future price leakage.</p> : <ChartLevels
+            data={snapshot} applied={referenceSet}
+            onApply={set => setReference(set ? {page: snapshot, set} : null)} />}
           {displayed.bars.length > 0 && <div className="pono-workbench-actions pono-chart-toolbar" aria-label="Chart time spacing">
             <button type="button" className={action} aria-pressed={renderer === 'strict'} onClick={() => setRenderer('strict')}>Strict-time chart</button>
             <button type="button" className={action} aria-pressed={renderer === 'observed'} onClick={() => setRenderer('observed')}>Observed bars (gaps compressed)</button>
           </div>}
           {displayed.bars.length ? renderer === 'observed' ? (
-            <ObservedChart key={replay.active ? displayed.end_exclusive : "full-page"} data={displayed} zone={zone} setZone={setZone} />
+            <ObservedChart key={replay.active ? displayed.end_exclusive : "full-page"} data={displayed} zone={zone} setZone={setZone} referenceLevels={referenceSet?.levels} />
           ) : (
             <PriceChartPlot
               key={`${replay.active ? "replay" : "full"}:${displayed.symbol}:${displayed.start}:${displayed.end_exclusive}:${displayed.bucket_seconds}:${displayed.source}`}
               data={displayed}
+              referenceLevels={referenceSet?.levels}
+              replaying={!!replay.active}
               style={style}
               setStyle={setStyle}
               zone={zone}

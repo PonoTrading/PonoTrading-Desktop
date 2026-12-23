@@ -78,3 +78,18 @@ it('keeps strict-time as default and initializes the actual engine only on expli
   expect(screen.getByRole('img',{name:/DEMO candlestick chart\. ET/})).toBeTruthy()
   expect(document.querySelectorAll('canvas')).toHaveLength(0)
 })
+
+it('creates labeled reference overlays in the real engine without expanding the existing price scale', () => {
+  const result = render(<ObservedChart data={sample} zone="UTC" setZone={vi.fn()} />)
+  const host = screen.getByRole('img')
+  const chart = init(host)!
+  const before = chart.convertToPixel({value:101},{paneId:'candle_pane'})
+  const levels = [{label:'Midpoint',price:100.123456789},{label:'Upper projection',price:999999}]
+  result.rerender(<ObservedChart data={sample} zone="UTC" setZone={vi.fn()} referenceLevels={levels} />)
+  expect(chart.getOverlays({groupId:'pono-reference-levels'}).map(overlay=>overlay.points[0].value)).toEqual(levels.map(l=>l.price))
+  expect(chart.convertToPixel({value:101},{paneId:'candle_pane'})).toEqual(before)
+  fireEvent.click(screen.getByRole('button',{name:'Clear drawings'}))
+  expect(chart.getOverlays({groupId:'pono-reference-levels'})).toHaveLength(2)
+  result.rerender(<ObservedChart data={sample} zone="UTC" setZone={vi.fn()} />)
+  expect(chart.getOverlays({groupId:'pono-reference-levels'})).toHaveLength(0)
+})
