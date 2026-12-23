@@ -39,6 +39,7 @@ function fixture(dir: string, file: string) {
     expectedUrl: () => doc,
     isWindowTrusted: event => event.sender === owner.sender || event.sender === secondary.sender,
     pick: async () => { picks++; beforePickerReturns(); return nextPick },
+    pickWorkbook: async () => { picks++; beforePickerReturns(); return nextPick },
     pickVendor: async () => { picks++; beforePickerReturns(); return nextPick },
     skillDir: () => dir,
     runtime: async () => ({ python }),
@@ -63,7 +64,7 @@ for field in ("symbol","source","start","end","seconds","aggregate-seconds","lim
 a = p.parse_args()
 assert a.file.exists() and a.file.suffix in ('.csv','.parquet')
 counter = Path(__file__).with_suffix(".count")
-with counter.open("a",encoding="utf-8") as f:
+with counter.open("a",encoding="utf-8",newline="\n") as f:
     f.write("run\n")
 row = dict(timestamp="2025-06-03T13:30:00+00:00",open=100,high=101,low=99,close=100,volume=20,observed_count=1,expected_count=1,complete=True,private_file=str(a.file))
 print(json.dumps(dict(symbol=a.symbol, source=a.source, start=a.start, end_exclusive=a.end,
@@ -173,7 +174,7 @@ for field in ("symbol","start","end","seconds","aggregate-seconds","limit"):
 a=p.parse_args()
 assert a.file.is_file()
 log=Path(__file__).with_suffix(".calls")
-with log.open("a",encoding="utf-8") as f:
+with log.open("a",encoding="utf-8",newline="\n") as f:
     f.write(a.verb+" "+str(a.index)+"\n")
 if a.verb=="build":
     a.index.write_text("fake private index",encoding="utf-8")
@@ -414,6 +415,85 @@ test('converted history staging preserves an indexed chart until a successful fi
     u.invalidate()
     assert.equal((await u.call('window', candidate)).error.code, 'selection-expired')
     assert.equal((await u.call('window', { ...candidate, token: replaced.selection.token })).error.code, 'selection-expired')
+  } finally {
+    u.invalidate()
+    await rm(work, { recursive: true, force: true })
+  }
+})
+
+test('native XLSX picker grant and explicit mapping preserve A until successful first B load', async () => {
+  const work = await mkdtemp(path.join(os.tmpdir(), 'pono-workbook-chart-'))
+  const a = path.join(work, 'a.csv'), b = path.join(work, 'b.xlsx')
+  await writeFile(a, 'time,open,high,low,close,volume\n2025-06-03T13:30:00Z,100,102,99,101,10\n2025-06-03T13:31:00Z,101,103,100,102,20\n')
+  const generator = String.raw`
+import zipfile,sys
+ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+dr='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+rel='http://schemas.openxmlformats.org/package/2006/relationships'
+header='<row r="1">'+''.join(f'<c r="{c}1" t="inlineStr"><is><t>{n}</t></is></c>' for c,n in zip('ABCDEF',['When','O','H','L','C','V']))+'</row>'
+def row(n,t,prices):
+    return f'<row r="{n}"><c r="A{n}" t="str"><v>{t}</v></c>'+''.join(f'<c r="{c}{n}"><v>{v}</v></c>' for c,v in zip('BCDEF',prices))+'</row>'
+with zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED) as z:
+    z.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>')
+    z.writestr('xl/workbook.xml',f'<workbook xmlns="{ns}" xmlns:r="{dr}"><sheets><sheet name="History" sheetId="1" r:id="s"/></sheets></workbook>')
+    z.writestr('xl/_rels/workbook.xml.rels',f'<Relationships xmlns="{rel}"><Relationship Id="s" Type="{dr}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
+    z.writestr('xl/worksheets/sheet1.xml',f'<worksheet xmlns="{ns}"><sheetData>'+header+row(2,'2025-06-03T09:31:00-04:00',[200,205,199,201,11])+row(3,'2025-06-03T09:32:00-04:00',[201,204,200,202,12])+'</sheetData></worksheet>')
+`
+  const generated = spawnSync(python, ['-c', generator, b], { encoding: 'utf8' })
+  assert.equal(generated.status, 0, generated.stderr)
+  const original = await readFile(b)
+  const u = fixture(skillDir, a)
+  const mapping = { vendor: 'xlsx', symbol: 'MNQ', seconds: 60, timeLabel: 'end', closePolicy: 'closed',
+    sheet: 'History', headerRow: 1, timestampFormat: 'iso',
+    timestampColumn: 'When', openColumn: 'O', highColumn: 'H', lowColumn: 'L', closeColumn: 'C', volumeColumn: 'V' }
+  try {
+    const prior = await u.call('pick')
+    const query = { ...opts, token: prior.selection.token, limit: 1 }
+    assert.equal((await u.call('inspect', { token: query.token })).ok, true)
+    const first = await u.call('window', query)
+    const secondQuery = { ...query, start: first.result.next_start }
+    const second = await u.call('window', secondQuery)
+    u.setPick(b)
+    const picked = await u.call('pick-workbook')
+    assert.equal(picked.ok, true, JSON.stringify(picked))
+    assert.equal(picked.selection.name, 'b.xlsx')
+    assert.ok(!JSON.stringify(picked).includes(work))
+    const workbook = { ...mapping, workbookToken: picked.selection.token }
+    assert.equal((await u.call('normalize', workbook, u.secondary)).error.code, 'selection-expired')
+    assert.equal((await u.call('normalize', { ...workbook, file: b })).error.code, 'invalid-options')
+    assert.equal((await u.call('normalize', { ...workbook, sheet: 'Wrong' })).ok, false)
+    assert.deepEqual(await u.call('window', secondQuery), second)
+    const preview = await u.call('normalize', workbook)
+    assert.equal(preview.ok, true, JSON.stringify(preview))
+    assert.equal(preview.normalization.first, '2025-06-03T13:30:00+00:00')
+    assert.equal(preview.normalization.dateSystem, '1900')
+    assert.equal(preview.normalization.sheet, 'History')
+    assert.equal(preview.normalization.count, 2)
+    assert.deepEqual(await u.call('window', secondQuery), second)
+    assert.equal(await u.call('release', preview.selection.token), true)
+    assert.deepEqual(await u.call('window', query), first)
+    assert.equal((await u.call('normalize', workbook)).error.code, 'selection-expired')
+    const selected = await u.call('pick-workbook')
+    const next = await u.call('normalize', { ...workbook, workbookToken: selected.selection.token })
+    assert.equal(next.ok, true, JSON.stringify(next))
+    const bQuery = { ...query, token: next.selection.token }
+    assert.equal((await u.call('window', { ...bQuery, symbol: 'WRONG' })).ok, false)
+    assert.deepEqual(await u.call('window', secondQuery), second)
+    const good = await u.call('window', bQuery)
+    assert.equal(good.ok, true, JSON.stringify(good))
+    assert.equal(good.result.bars[0].high, 205)
+    assert.equal(good.result.bars[0].volume, 11)
+    assert.equal(good.result.bars[0].timestamp, '2025-06-03T13:30:00+00:00')
+    assert.equal((await u.call('window', query)).error.code, 'selection-expired')
+    const stale = await u.call('pick-workbook')
+    await writeFile(b, Buffer.concat([original, Buffer.from('changed')]))
+    assert.equal((await u.call('normalize', { ...workbook, workbookToken: stale.selection.token })).error.code, 'file-changed')
+    assert.equal(await u.call('release', stale.selection.token), true)
+    await writeFile(b, original)
+    const invalidated = await u.call('pick-workbook')
+    u.invalidate()
+    assert.equal((await u.call('normalize', { ...workbook, workbookToken: invalidated.selection.token })).error.code, 'selection-expired')
+    assert.deepEqual(await readFile(b), original)
   } finally {
     u.invalidate()
     await rm(work, { recursive: true, force: true })

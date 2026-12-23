@@ -1,4 +1,5 @@
 import csv
+from contextlib import closing
 import hashlib
 import json
 import sqlite3
@@ -75,7 +76,7 @@ class NT8Import(unittest.TestCase):
         self.assertIsNone(restored[0]['max_drawdown'])
         self.assertEqual(restored[0]['equity'], [])
         # Simulate rows predating the source-account stamp and one renamed legacy label.
-        with sqlite3.connect(native_db) as db:
+        with closing(sqlite3.connect(native_db)) as db, db:
             for id_, body, source in db.execute('SELECT id,body,source FROM entries').fetchall():
                 source, body = json.loads(source), json.loads(body)
                 provenance = source['provider_provenance']

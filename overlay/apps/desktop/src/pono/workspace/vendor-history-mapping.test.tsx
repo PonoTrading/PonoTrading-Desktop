@@ -196,3 +196,65 @@ it('keeps the loaded file, page and range on preview discard and first load fail
   expect(screen.queryByRole('img',{name:/ES candlestick chart/})).toBeNull()
   expect(read).toHaveBeenLastCalledWith(expect.objectContaining({token:'b2'}))
 })
+
+it('selects workbook natively before explicit mapping, reviews UTC receipt, discards and retries without replacing A', async () => {
+  const workbook = { token: 'opaque-workbook', name: 'prices.xlsx' }
+  const pickWorkbook = vi.fn().mockResolvedValue({ ok: true, selection: workbook })
+  const previous = { ...page, result: { ...page.result, symbol: 'ES' } }
+  const choose = vi.fn().mockResolvedValue({ ok: true, selection: { token: 'old-a', name: 'a.csv', format: 'csv' } })
+  const normalize = vi.fn().mockResolvedValue({ ...tv,
+    normalization: { originalName: workbook.name, vendor: 'xlsx', count: 2, first, last, seconds: 60,
+      inputTimeLabel: 'end', outputTimeLabel: 'start', outputTimezone: 'UTC', closePolicy: 'closed',
+      timezone: 'America/New_York', sheet: 'History', headerRow: 1, dateSystem: '1904', timestampFormat: 'excel-serial' } })
+  const read = vi.fn().mockResolvedValueOnce(previous)
+    .mockResolvedValueOnce({ ok: false, error: { code: 'invalid-bars', message: 'Workbook window failed.' } })
+    .mockResolvedValueOnce(page)
+  const release = vi.fn().mockResolvedValue(true)
+  vi.stubGlobal('hermesDesktop', { ponoChartPickWorkbook: pickWorkbook, ponoChartNormalize: normalize,
+    ponoChartWindow: read, ponoChartPick: choose, ponoChartRelease: release })
+  render(<PriceChart />)
+  fireEvent.click(screen.getByRole('button', { name: 'Choose chart file' }))
+  await screen.findByText('a.csv')
+  for (const [label, value] of [
+    ['Chart symbol','ES'], ['File bar interval (seconds)','60'],
+    ['Start (inclusive, with offset)', first], ['End (exclusive, with offset)','2026-12-21T14:32:00Z']
+  ]) fireEvent.change(screen.getByLabelText(label), { target: { value } })
+  fireEvent.click(screen.getByRole('button', { name: 'Load chart window' }))
+  await screen.findByRole('img', { name: /ES candlestick chart/ })
+  fireEvent.click(screen.getByText('Import TradingView, NinjaTrader or Excel history'))
+  fireEvent.change(screen.getByLabelText('Vendor export'), { target: { value: 'xlsx' } })
+  expect(screen.queryByLabelText('Exact worksheet name')).toBeNull()
+  expect((screen.getByRole('button', { name: 'Convert selected workbook' }) as HTMLButtonElement).disabled).toBe(true)
+  const configure = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Choose workbook' }))
+    await screen.findByText('prices.xlsx')
+    for (const [label,value] of [
+      ['Export symbol','MNQH27'], ['Exact worksheet name','History'],['Header row number','1'],
+      ['Exact timestamp header','When'],['Exact open header','O'],['Exact high header','H'],
+      ['Exact low header','L'],['Exact close header','C'],['Timestamp format','excel-serial'],
+      ['Workbook date system','1904'],['Original bar interval (seconds)','60'],
+      ['Original timestamp convention','end'],['Timezone for naive times (optional)','America/New_York'],
+      ['Final bar treatment','closed']
+    ]) fireEvent.change(screen.getByLabelText(label), { target: { value } })
+    fireEvent.click(screen.getByRole('button', { name: 'Convert selected workbook' }))
+    await screen.findByRole('region', { name: 'Vendor normalization preview' })
+  }
+  await configure()
+  expect(normalize).toHaveBeenCalledWith({ vendor: 'xlsx', workbookToken: workbook.token, symbol: 'MNQH27',
+    sheet: 'History', headerRow: 1, timestampFormat: 'excel-serial', dateSystem: '1904',
+    timestampColumn: 'When', openColumn: 'O', highColumn: 'H', lowColumn: 'L', closeColumn: 'C',
+    seconds: 60, timeLabel: 'end', timezone: 'America/New_York', closePolicy: 'closed' })
+  expect(screen.getByRole('region', { name: 'Vendor normalization preview' }).textContent).toContain('Excel date system 1904')
+  expect(screen.getByRole('img', { name: /ES candlestick chart/ })).toBeTruthy()
+  expect(read).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Discard converted history' }))
+  expect(release).toHaveBeenCalledWith(selection.token)
+  expect(screen.getByRole('img', { name: /ES candlestick chart/ })).toBeTruthy()
+  await configure()
+  fireEvent.click(screen.getByRole('button', { name: 'Load chart window' }))
+  await screen.findByText('Workbook window failed.')
+  expect(screen.getByRole('img', { name: /ES candlestick chart/ })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Load chart window' }))
+  await screen.findByRole('img', { name: /MNQH27 candlestick chart/ })
+  expect(screen.queryByRole('region', { name: 'Vendor normalization preview' })).toBeNull()
+})

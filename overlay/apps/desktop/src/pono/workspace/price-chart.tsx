@@ -7,7 +7,14 @@ import { ObservedChart } from './observed-chart'
 type FileGrant = { token: string; name: string; format: 'csv' | 'parquet' }
 type Failure = { ok: false; error: { code: string; message: string } }
 type Pick = { ok: true; selection: FileGrant } | Failure
-type VendorMapping =
+type WorkbookSelection = { token: string; name: string }
+type WorkbookMapping = {
+  vendor: 'xlsx'; workbookToken: string; symbol: string; seconds: number; timeLabel: 'start' | 'end'
+  closePolicy: 'closed' | 'drop-last'; timezone?: string; volumeColumn?: string
+  sheet: string; headerRow: number; timestampFormat: 'iso' | 'excel-serial'; dateSystem?: '1900' | '1904'
+  timestampColumn: string; openColumn: string; highColumn: string; lowColumn: string; closeColumn: string
+}
+type VendorMapping = WorkbookMapping
   | { vendor: 'tradingview'; symbol: string; seconds: number; timeLabel: 'start' | 'end'; closePolicy: 'closed' | 'drop-last'; timezone?: string; volumeColumn?: string }
   | { vendor: 'ninjatrader-minute'; symbol: string; priceType: 'last' | 'bid' | 'ask' }
 type NormalizationReceipt = {
@@ -24,6 +31,7 @@ type NormalizationReceipt = {
   closePolicy?: 'closed' | 'drop-last'
   priceType?: 'last' | 'bid' | 'ask'
   volumeColumn?: string
+  sheet?: string; headerRow?: number; dateSystem?: '1900' | '1904'; timestampFormat?: 'iso' | 'excel-serial'
 }
 type Normalize = { ok: true; selection: FileGrant; normalization: NormalizationReceipt } | Failure
 type Request = {
@@ -57,6 +65,7 @@ type ChartMetadata = {
 type ChartBridge = {
   ponoChartInspect?(request: { token: string }): Promise<{ ok: true; result: ChartMetadata } | Failure>
   ponoChartPick(): Promise<Pick>
+  ponoChartPickWorkbook?(): Promise<{ ok: true; selection: WorkbookSelection } | Failure>
   ponoChartNormalize?(mapping: VendorMapping): Promise<Normalize>
   ponoChartRelease?(token: string): Promise<boolean>
   ponoChartReload(request: { token: string }): Promise<Pick>
@@ -135,18 +144,21 @@ function chartHints(metadata: ChartMetadata) {
 }
 
 function normalizationHints(receipt: NormalizationReceipt, mapping: VendorMapping) {
-  const seconds = mapping.vendor === 'tradingview' ? mapping.seconds : 60
+  const seconds = mapping.vendor === 'ninjatrader-minute' ? 60 : mapping.seconds
   const first = Date.parse(receipt.first), last = Date.parse(receipt.last)
   if (receipt.vendor !== mapping.vendor || receipt.seconds !== seconds ||
       receipt.outputTimezone !== 'UTC' || receipt.outputTimeLabel !== 'start' ||
-      receipt.inputTimeLabel !== (mapping.vendor === 'tradingview' ? mapping.timeLabel : 'end') ||
+      receipt.inputTimeLabel !== (mapping.vendor === 'ninjatrader-minute' ? 'end' : mapping.timeLabel) ||
       !receipt.originalName || !Number.isSafeInteger(receipt.count) || receipt.count < 1 || receipt.count > 250000 ||
       !Number.isFinite(first) || !Number.isFinite(last) || last < first ||
       !explicitIso.test(receipt.first) || !explicitIso.test(receipt.last) ||
       !/(Z|\+00:00)$/.test(receipt.first) || !/(Z|\+00:00)$/.test(receipt.last) ||
-      (mapping.vendor === 'tradingview' && (receipt.closePolicy !== mapping.closePolicy ||
+      (mapping.vendor !== 'ninjatrader-minute' && (receipt.closePolicy !== mapping.closePolicy ||
         receipt.timezone !== mapping.timezone || receipt.volumeColumn !== mapping.volumeColumn)) ||
-      (mapping.vendor === 'ninjatrader-minute' && receipt.priceType !== mapping.priceType)) return null
+      (mapping.vendor === 'ninjatrader-minute' && receipt.priceType !== mapping.priceType) ||
+      (mapping.vendor === 'xlsx' && (receipt.sheet !== mapping.sheet || receipt.headerRow !== mapping.headerRow ||
+        receipt.timestampFormat !== mapping.timestampFormat || (receipt.dateSystem !== '1900' && receipt.dateSystem !== '1904') ||
+        (mapping.dateSystem && receipt.dateSystem !== mapping.dateSystem)))) return null
   const recent = Math.max(first, last - (pageLimit - 1) * seconds * 1000)
   return { symbol: mapping.symbol, confirmed: seconds, measured: seconds, start: new Date(recent).toISOString(),
     end: new Date(last + seconds * 1000).toISOString(), count: receipt.count }
@@ -160,6 +172,8 @@ export function PriceChart() {
   const native = readBridge()
   const [grant, setGrant] = useState<FileGrant | null>(null)
   const [vendor, setVendor] = useState<VendorMapping['vendor'] | ''>('')
+  const [workbook, setWorkbook] = useState<WorkbookSelection | null>(null)
+  const [timestampFormat, setTimestampFormat] = useState('')
   const [normalization, setNormalization] = useState<NormalizationReceipt | null>(null)
   const [pending, setPending] = useState<{ grant: FileGrant; hint: NonNullable<ReturnType<typeof chartHints>>; normalization: NormalizationReceipt } | null>(null)
   const [hint, setHint] = useState<ReturnType<typeof chartHints>>(null)
@@ -177,10 +191,12 @@ export function PriceChart() {
   const active = useRef(0)
   const managed = useRef<string | null>(null)
   const pendingToken = useRef<string | null>(null)
+  const workbookToken = useRef<string | null>(null)
   const releaseManaged = useCallback((token: string | null) => {
     if (token) void native?.ponoChartRelease?.(token).catch(() => {})
     if (managed.current === token) managed.current = null
     if (pendingToken.current === token) pendingToken.current = null
+    if (workbookToken.current === token) workbookToken.current = null
   }, [native])
 
   useEffect(() => {
@@ -189,6 +205,8 @@ export function PriceChart() {
       active.current++
       releaseManaged(managed.current)
       releaseManaged(pendingToken.current)
+      releaseManaged(workbookToken.current)
+      setWorkbook(null)
       setPending(null)
       setNormalization(null)
       setGrant(null)
@@ -207,6 +225,7 @@ export function PriceChart() {
       active.current++
       releaseManaged(managed.current)
       releaseManaged(pendingToken.current)
+      releaseManaged(workbookToken.current)
       void native?.ponoChartCancel?.().catch(() => {})
     }
   }, [native, releaseManaged])
@@ -274,6 +293,38 @@ export function PriceChart() {
     }
   }
 
+  async function chooseWorkbook() {
+    if (busy || !native?.ponoChartPickWorkbook) return
+    const current = ++active.current
+    setActivity('pick')
+    setError(null)
+    try {
+      const response = await native.ponoChartPickWorkbook()
+      if (current !== active.current) {
+        if (response.ok) releaseManaged(response.selection.token)
+        return
+      }
+      if (response.ok) {
+        releaseManaged(workbookToken.current)
+        workbookToken.current = response.selection.token
+        setWorkbook(response.selection)
+      } else if (response.error.code !== 'cancelled') setError(response.error)
+    } catch {
+      if (current === active.current) setError({ code: 'unavailable', message: 'Could not select the local workbook.' })
+    } finally {
+      if (current === active.current) setActivity(null)
+    }
+  }
+
+  function changeVendor(next: VendorMapping['vendor'] | '') {
+    if (next !== 'xlsx') {
+      releaseManaged(workbookToken.current)
+      setWorkbook(null)
+    }
+    setTimestampFormat('')
+    setVendor(next)
+  }
+
   async function normalize(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy || !native?.ponoChartNormalize || !vendor) return
@@ -285,7 +336,7 @@ export function PriceChart() {
       setError({ code: 'invalid-options', message: 'Enter the exact symbol in this vendor export.' })
       return
     }
-    if (vendor === 'tradingview') {
+    if (vendor !== 'ninjatrader-minute') {
       const seconds = Number(value('vendor-seconds')), timeLabel = value('vendor-time-label'), closePolicy = value('vendor-close-policy')
       const timezone = value('vendor-timezone'), volumeColumn = value('vendor-volume-column')
       if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > 86400 ||
@@ -293,7 +344,25 @@ export function PriceChart() {
         setError({ code: 'invalid-options', message: 'Confirm the original interval, timestamp convention and treatment of an unfinished final bar.' })
         return
       }
-      mapping = { vendor, symbol, seconds, timeLabel, closePolicy, ...(timezone ? { timezone } : {}), ...(volumeColumn ? { volumeColumn } : {}) }
+      const common = { symbol, seconds, timeLabel, closePolicy, ...(timezone ? { timezone } : {}), ...(volumeColumn ? { volumeColumn } : {}) }
+      if (vendor === 'xlsx') {
+        const sheet = value('workbook-sheet'), headerRow = Number(value('workbook-header-row'))
+        const format = value('workbook-timestamp-format'), dateSystem = value('workbook-date-system')
+        const timestampColumn = value('workbook-timestamp'), openColumn = value('workbook-open'),
+          highColumn = value('workbook-high'), lowColumn = value('workbook-low'), closeColumn = value('workbook-close')
+        const names = [timestampColumn, openColumn, highColumn, lowColumn, closeColumn, ...(volumeColumn ? [volumeColumn] : [])]
+        if (!workbook || !sheet || !Number.isSafeInteger(headerRow) || headerRow < 1 || headerRow > 1048576 ||
+            seconds >= 86400 || (format !== 'iso' && format !== 'excel-serial') ||
+            (dateSystem && dateSystem !== '1900' && dateSystem !== '1904') ||
+            (format === 'excel-serial' && (!dateSystem || !timezone)) ||
+            names.some(name => !name) || new Set(names.map(name => name.toLowerCase())).size !== names.length) {
+          setError({ code: 'invalid-options', message: 'Choose a workbook and confirm its exact sheet, distinct headers, date system and timezone for Excel serials.' })
+          return
+        }
+        mapping = { vendor, ...common, workbookToken: workbook.token, sheet, headerRow, timestampFormat: format,
+          ...(dateSystem === '1900' || dateSystem === '1904' ? { dateSystem } : {}),
+          timestampColumn, openColumn, highColumn, lowColumn, closeColumn } as WorkbookMapping
+      } else mapping = { vendor, ...common } as VendorMapping
     } else {
       const priceType = value('vendor-price-type')
       if (priceType !== 'last' && priceType !== 'bid' && priceType !== 'ask') {
@@ -314,6 +383,10 @@ export function PriceChart() {
       if (!response.ok) {
         if (response.error.code !== 'cancelled') setError(response.error)
         return
+      }
+      if (mapping.vendor === 'xlsx') {
+        releaseManaged(workbookToken.current)
+        setWorkbook(null)
       }
       // Native conversion stages a separate token. Keep the active chart and
       // its navigation until an explicit first window succeeds.
@@ -512,32 +585,49 @@ export function PriceChart() {
       {!canPick && <p>Opening a CSV or Parquet file requires the desktop app.</p>}
       {canNormalize && (
         <details>
-          <summary>Import TradingView or NinjaTrader history</summary>
+          <summary>{native?.ponoChartPickWorkbook ? 'Import TradingView, NinjaTrader or Excel history' : 'Import TradingView or NinjaTrader history'}</summary>
           <form className="pono-workbench-form" aria-label="Vendor history mapping" onSubmit={normalize}>
-            <p>Use this mapping only for the matching original export. The app converts it locally into UTC bar starts before it can be charted. This converter accepts up to 128 MiB and 250,000 output rows. For larger data, export a normalized bar-start CSV or Parquet and use Choose chart file. Native workbooks and unknown formats are not supported by this importer.</p>
+            <p>Use this mapping only for the matching original export. The app converts it locally into UTC bar starts before it can be charted. This converter accepts up to 128 MiB and 250,000 output rows. For larger data, export a normalized bar-start CSV or Parquet and use Choose chart file. Excel worksheets require exact sheet and header mapping. Unknown formats are unsupported.</p>
             <fieldset disabled={busy} className="pono-workbench-fields">
               <label>
-                Vendor export <select value={vendor} onChange={event => setVendor(event.target.value === 'tradingview' ? 'tradingview' : event.target.value === 'ninjatrader-minute' ? 'ninjatrader-minute' : '')} required>
+                Vendor export <select value={vendor} onChange={event => changeVendor(event.target.value === 'tradingview' ? 'tradingview' : event.target.value === 'ninjatrader-minute' ? 'ninjatrader-minute' : event.target.value === 'xlsx' && native?.ponoChartPickWorkbook ? 'xlsx' : '')} required>
                   <option value="">Choose the original export type</option>
                   <option value="tradingview">TradingView chart CSV</option>
                   <option value="ninjatrader-minute">NinjaTrader Historical Minute TXT</option>
+                  {native?.ponoChartPickWorkbook && <option value="xlsx">Excel price workbook (.xlsx)</option>}
                 </select>
               </label>
-              {vendor && <label>Export symbol <input name="vendor-symbol" placeholder="e.g. MNQH27" required maxLength={64} /></label>}
-              {vendor === 'tradingview' && <>
-                <label>Original bar interval (seconds) <input name="vendor-seconds" type="number" min={1} max={86400} step={1} required placeholder="e.g. 60 for one minute" /></label>
+              {vendor === 'xlsx' && <>
+                <button className={action} type="button" onClick={() => void chooseWorkbook()}>Choose workbook</button>
+                {workbook && <><p>Selected workbook: <strong>{workbook.name}</strong></p>
+                  <button className={action} type="button" onClick={() => { releaseManaged(workbookToken.current); setWorkbook(null) }}>Clear selected workbook</button></>}
+              </>}
+              {vendor && (vendor !== 'xlsx' || workbook) && <label>Export symbol <input name="vendor-symbol" placeholder="e.g. MNQH27" required maxLength={64} /></label>}
+              {vendor === 'xlsx' && workbook && <>
+                <label>Exact worksheet name <input name="workbook-sheet" maxLength={31} required /></label>
+                <label>Header row number <input name="workbook-header-row" type="number" min={1} max={1048576} step={1} required /></label>
+                {(['timestamp','open','high','low','close'] as const).map(field => <label key={field}>Exact {field} header <input name={'workbook-' + field} maxLength={128} required /></label>)}
+                <label>Timestamp format <select name="workbook-timestamp-format" value={timestampFormat} onChange={event => setTimestampFormat(event.target.value)} required>
+                  <option value="">Confirm timestamp format</option><option value="iso">ISO text or date cell</option><option value="excel-serial">Excel numeric date serial</option>
+                </select></label>
+                <label>Workbook date system <select name="workbook-date-system" required={timestampFormat === 'excel-serial'} defaultValue="">
+                  <option value="">Confirm for numeric Excel serials</option><option value="1900">1900</option><option value="1904">1904</option>
+                </select></label>
+              </>}
+              {(vendor === 'tradingview' || (vendor === 'xlsx' && workbook)) && <>
+                <label>Original bar interval (seconds) <input name="vendor-seconds" type="number" min={1} max={vendor === 'xlsx' ? 86399 : 86400} step={1} required placeholder="e.g. 60 for one minute" /></label>
                 <label>Original timestamp convention <select name="vendor-time-label" required defaultValue="">
                   <option value="">Confirm the original convention</option>
                   <option value="start">Bar start</option>
                   <option value="end">Bar end</option>
                 </select></label>
-                <label>Timezone for naive times (optional) <input name="vendor-timezone" maxLength={64} placeholder="e.g. America/New_York" /></label>
+                <label>Timezone for naive times (optional) <input name="vendor-timezone" required={vendor === 'xlsx' && timestampFormat === 'excel-serial'} maxLength={64} placeholder="e.g. America/New_York" /></label>
                 <label>Final bar treatment <select name="vendor-close-policy" required defaultValue="">
                   <option value="">Confirm whether the last bar is closed</option>
                   <option value="closed">All bars confirmed closed</option>
                   <option value="drop-last">Drop last bar (may be incomplete)</option>
                 </select></label>
-                <label>Exact volume column (optional) <input name="vendor-volume-column" maxLength={64} placeholder="Leave blank if unknown" /></label>
+                <label>Exact volume column (optional) <input name="vendor-volume-column" maxLength={vendor === 'xlsx' ? 128 : 64} placeholder="Leave blank if unknown" /></label>
               </>}
               {vendor === 'ninjatrader-minute' && <label>Export price type <select name="vendor-price-type" required defaultValue="">
                   <option value="">Choose the exported price type</option>
@@ -547,15 +637,17 @@ export function PriceChart() {
               </select></label>}
             </fieldset>
             {vendor === 'tradingview' && <p>Use the actual interval and start/end convention of your export. An IANA timezone is needed for timestamps lacking explicit offsets; ambiguous daylight-saving times require explicit offsets. Leave volume blank if its source column is unknown.</p>}
+            {vendor === 'xlsx' && <p>Choose one worksheet containing a single instrument. Enter the exact name and header titles visible in Excel; no guessed fields. Confirm date system for numeric serials and IANA timezone for naive times. Formulas in mapped fields and macro/external-link workbooks are unsupported. Original workbook stays read-only.</p>}
             {vendor === 'ninjatrader-minute' && <p>NinjaTrader Historical Minute TXT uses fixed 60-second bars stamped at the UTC bar end. The app subtracts one minute before charting. Choose the price type used for this export.</p>}
-            <button className={action} type="submit" disabled={busy || !vendor}>Choose vendor file and convert</button>
+            <button className={action} type="submit" disabled={busy || !vendor || (vendor === 'xlsx' && !workbook)}>{vendor === 'xlsx' ? 'Convert selected workbook' : 'Choose vendor file and convert'}</button>
           </form>
         </details>
       )}
       {pending && (
         <section className="pono-workbench-form" aria-label="Vendor normalization preview">
           <h4>Review converted history</h4>
-          <p><strong>{pending.normalization.originalName}</strong> · {pending.normalization.vendor === 'tradingview' ? 'TradingView chart CSV' : 'NinjaTrader Historical Minute TXT'}</p>
+          <p><strong>{pending.normalization.originalName}</strong> · {pending.normalization.vendor === 'tradingview' ? 'TradingView chart CSV' : pending.normalization.vendor === 'xlsx' ? 'Excel price workbook' : 'NinjaTrader Historical Minute TXT'}</p>
+          {pending.normalization.vendor === 'xlsx' && <p>Worksheet: {pending.normalization.sheet} · Header row {pending.normalization.headerRow} · Excel date system {pending.normalization.dateSystem} · {pending.normalization.timestampFormat}</p>}
           <p>{pending.normalization.count} normalized bars · {pending.normalization.seconds}s interval · original bar {pending.normalization.inputTimeLabel} → UTC bar starts.</p>
           <p>First: {pending.normalization.first} · Last: {pending.normalization.last} (normalized UTC starts).</p>
           <p>{pending.normalization.closePolicy === 'drop-last' ? 'Last bar omitted.' : pending.normalization.closePolicy === 'closed' ? 'All bars declared closed.' : `Price type: ${pending.normalization.priceType}.`}
@@ -599,7 +691,7 @@ export function PriceChart() {
               />
             </label>
             <label>
-              Source label (optional) <input name="source" maxLength={128} defaultValue={displayRequest?.source ?? (displayNormalization ? displayNormalization.vendor === 'tradingview' ? 'TradingView chart CSV' : `NinjaTrader Historical Minute (${displayNormalization.priceType})` : '')} placeholder="Label this file's source" />
+              Source label (optional) <input name="source" maxLength={128} defaultValue={displayRequest?.source ?? (displayNormalization ? displayNormalization.vendor === 'tradingview' ? 'TradingView chart CSV' : displayNormalization.vendor === 'xlsx' ? 'Excel price workbook' : `NinjaTrader Historical Minute (${displayNormalization.priceType})` : '')} placeholder="Label this file's source" />
             </label>
             <label>
               File bar interval (seconds){' '}

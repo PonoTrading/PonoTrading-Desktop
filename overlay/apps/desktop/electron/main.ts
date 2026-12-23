@@ -15762,6 +15762,15 @@ const invalidatePonoChart = registerPonoChartIpc(ipcMain, {
   skillDir: () => ponoSkillDir('pono-bars'),
   pick: event => selectPonoLocalPath(event, 'chart'),
   pickVendor: selectPonoVendorFile,
+  pickWorkbook: async event => {
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    if (!owner || owner.isDestroyed()) return null
+    const result = await dialog.showOpenDialog(owner, {
+      title: 'Choose historical price workbook', properties: ['openFile'],
+      filters: [{ name: 'Excel workbook', extensions: ['xlsx'] }]
+    })
+    return result.canceled ? null : result.filePaths[0] || null
+  },
   runtime: resolvePonoLocalPython,
   onProgress: (owner, state) => { if (!owner.isDestroyed()) owner.send('hermes:pono-chart:progress', state) }
 })

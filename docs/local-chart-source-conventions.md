@@ -10,7 +10,7 @@ The displayed coverage count is expected **wall-clock** slots, not a verified se
 
 ## Explicit offline Excel workbook conversion (CLI)
 
-The separate dependency-free `overlay/skills/finance/pono-bars/scripts/import_workbook_bars.py` supports a deliberately narrow XLSX worksheet format. This is **not yet the native desktop pick/preview path**. Choose one worksheet containing one exact instrument, and explicitly map the header row and column names. Header names match case-insensitively after trimming; duplicate normalized names are rejected. The workbook's date system is read from its metadata (OOXML default 1900); explicitly confirm 1900 or 1904 for serial cells. No date system or source timezone is guessed from the dates.
+The separate dependency-free `overlay/skills/finance/pono-bars/scripts/import_workbook_bars.py` supports a deliberately narrow XLSX worksheet format. The desktop also exposes this adapter through **Import TradingView, NinjaTrader or Excel history**: choose Excel, select a native workbook, and enter its exact sheet name, header row, and mapping. The app does not enumerate worksheet names or guess fields; read them from the workbook. Review the converted receipt, then Load chart window explicitly. Cancelling, discarding, or failing to load preserves the previous working chart and its index. Choose one worksheet containing one exact instrument, and explicitly map the header row and column names. Header names match case-insensitively after trimming; duplicate normalized names are rejected. The workbook's date system is read from its metadata (OOXML default 1900); explicitly confirm 1900 or 1904 for serial cells. No date system or source timezone is guessed from the dates.
 
 Example, using Python from the prepared runtime:
 

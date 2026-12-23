@@ -43,7 +43,7 @@ function configuration(variant) {
 const required = {
   'pono-bars': [
     'SKILL.md', 'requirements-parquet.txt', 'example.csv',
-    'scripts/bars.py', 'scripts/import_vendor_bars.py', 'scripts/chart_window.py', 'scripts/chart_index.py', 'scripts/chart_indicators.py',
+    'scripts/bars.py', 'scripts/import_vendor_bars.py', 'scripts/import_workbook_bars.py', 'scripts/chart_window.py', 'scripts/chart_index.py', 'scripts/chart_indicators.py',
     'scripts/session_study.py', 'examples/session-study/bars.csv', 'examples/session-study/windows.csv'
   ],
   'pono-ledger': [
@@ -110,6 +110,31 @@ test('lookups succeed from a resources-only staging directory', () => {
       '--schedule', path.join(resourceRoot, example, 'windows.csv'), '--symbol', 'DEMO', '--seconds', '60'))
     assert.equal(study.sessions.length, 4)
     run('pono-bars/scripts/chart_indicators.py', '--help')
+    run('pono-bars/scripts/import_workbook_bars.py', '--help')
+    const book = path.join(resourceRoot, 'synthetic.xlsx')
+    const normalized = path.join(resourceRoot, 'synthetic-normalized.csv')
+    const generated = spawnSync(python, ['-B', '-I', '-c', `import zipfile,sys
+ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+dr='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+rel='http://schemas.openxmlformats.org/package/2006/relationships'
+with zipfile.ZipFile(sys.argv[1],'w') as z:
+    z.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>')
+    z.writestr('xl/workbook.xml',f'<workbook xmlns="{ns}" xmlns:r="{dr}"><sheets><sheet name="Example" sheetId="1" r:id="s"/></sheets></workbook>')
+    z.writestr('xl/_rels/workbook.xml.rels',f'<Relationships xmlns="{rel}"><Relationship Id="s" Type="{dr}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
+    header='<row r="1">'+''.join(f'<c r="{c}1" t="inlineStr"><is><t>{n}</t></is></c>' for c,n in zip('ABCDE',['When','O','H','L','C']))+'</row>'
+    row='<row r="2"><c r="A2" t="str"><v>2026-01-05T09:31:00-05:00</v></c>'+''.join(f'<c r="{c}2"><v>{v}</v></c>' for c,v in zip('BCDE',[100,105,99,102]))+'</row>'
+    z.writestr('xl/worksheets/sheet1.xml',f'<worksheet xmlns="{ns}"><sheetData>'+header+row+'</sheetData></worksheet>')
+`, book], { cwd: resourceRoot, encoding: 'utf8', timeout: 10000 })
+    assert.equal(generated.status, 0, generated.stderr)
+    const workbook = JSON.parse(run('pono-bars/scripts/import_workbook_bars.py', book,
+      '--output', normalized, '--sheet', 'Example', '--header-row', '1', '--symbol', 'DEMO',
+      '--timestamp-format', 'iso', '--timestamp-column', 'When', '--open-column', 'O', '--high-column', 'H',
+      '--low-column', 'L', '--close-column', 'C', '--time-label', 'end', '--seconds', '60', '--confirmed-closed'))
+    assert.equal(workbook.count, 1)
+    assert.equal(workbook.first, '2026-01-05T14:30:00+00:00')
+    assert.equal(workbook.high, 105)
+    assert.match(readFileSync(normalized, 'utf8'), /2026-01-05T14:30:00\+00:00,100,105,99,102/)
+
     const scope = ['--data-root', path.join(resourceRoot, 'synthetic-local-state'),
       '--account-id', 'local', '--workspace-id', 'packaging-test']
     const props = JSON.parse(run('pono-ledger/scripts/prop_accounts.py', ...scope, 'examples'))

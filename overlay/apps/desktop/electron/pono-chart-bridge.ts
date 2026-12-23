@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { chmod, lstat, mkdtemp, realpath, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -5,7 +6,7 @@ import path from 'node:path'
 import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron'
 
 import {
-  buildBarsOptions, fail, mainDocumentAllowed, readSelection, runLocalJson, sameFile,
+  allowedLocalPath, buildBarsOptions, fail, mainDocumentAllowed, readSelection, runLocalJson, sameFile,
   type Analysis, type Failure, type FileGrant, type Runtime
 } from './pono-bars-bridge.ts'
 
@@ -27,6 +28,7 @@ type ChartGrant = FileGrant & {
   format: 'csv' | 'parquet'; cache: Map<string, Record<string, unknown>>
   owner: WebContents; release: () => void; timer?: ReturnType<typeof setTimeout>; index?: Index; retired?: boolean; managedDir?: string; displayName?: string
 }
+type WorkbookGrant = Omit<FileGrant, 'format'> & { owner: WebContents; release: () => void; timer: ReturnType<typeof setTimeout> }
 type ChartProgress = 'indexing' | 'loading' | 'idle'
 type Selection = { ok: true; selection: { token: string; name: string; format: ChartGrant['format'] } } | Failure
 type Row = Record<string, unknown>
@@ -76,6 +78,39 @@ export function chartVendorOptions(raw: unknown) {
   const input = obj(raw)
   if (!input) return null
   const { vendor, symbol, seconds, timeLabel, timezone, closePolicy, priceType, volumeColumn } = input
+  if (vendor === 'xlsx') {
+    const { workbookToken, sheet, headerRow, timestampFormat, dateSystem,
+      timestampColumn, openColumn, highColumn, lowColumn, closeColumn } = input
+    const allowed = ['vendor', 'symbol', 'seconds', 'timeLabel', 'timezone', 'closePolicy', 'volumeColumn',
+      'workbookToken', 'sheet', 'headerRow', 'timestampFormat', 'dateSystem',
+      'timestampColumn', 'openColumn', 'highColumn', 'lowColumn', 'closeColumn']
+    if (Object.keys(input).some(key => !allowed.includes(key)) ||
+        typeof workbookToken !== 'string' || !/^[0-9a-f-]{36}$/i.test(workbookToken) ||
+        !chartLabel(sheet, 31) || !integer(headerRow, 1, 1_048_576) ||
+        !integer(seconds, 1, 86_399) || (timeLabel !== 'start' && timeLabel !== 'end') ||
+        (closePolicy !== 'closed' && closePolicy !== 'drop-last') ||
+        (timestampFormat !== 'excel-serial' && timestampFormat !== 'iso') ||
+        (dateSystem !== undefined && dateSystem !== '1900' && dateSystem !== '1904') ||
+        (timestampFormat === 'excel-serial' && (!dateSystem || !timezone))) return null
+    const names = [timestampColumn, openColumn, highColumn, lowColumn, closeColumn,
+      ...(volumeColumn === undefined ? [] : [volumeColumn])]
+    if (!names.every(name => chartLabel(name, 128)) ||
+        new Set((names as string[]).map(name => name.toLowerCase())).size !== names.length) return null
+    // Let the existing narrow vendor validator enforce symbol/timezone syntax.
+    const checked = buildBarsOptions({ token: '00000000-0000-0000-0000-000000000000',
+      vendor: 'tradingview', symbol, seconds, timeLabel, timezone, closedPolicy: closePolicy === 'closed' ? 'confirmed-closed' : 'drop-last' })
+    if (!checked || timezone === 'localtime' || timezone === 'posixrules' ||
+        (typeof timezone === 'string' && /^(right|posix)\//.test(timezone))) return null
+    const args = ['--symbol=' + symbol, '--sheet=' + sheet, '--header-row=' + headerRow,
+      '--seconds=' + seconds, '--time-label=' + timeLabel, '--timestamp-format=' + timestampFormat,
+      '--timestamp-column=' + timestampColumn, '--open-column=' + openColumn, '--high-column=' + highColumn,
+      '--low-column=' + lowColumn, '--close-column=' + closeColumn,
+      closePolicy === 'closed' ? '--confirmed-closed' : '--drop-last',
+      ...(timezone ? ['--timezone=' + timezone] : []), ...(dateSystem ? ['--date-system=' + dateSystem] : []),
+      ...(volumeColumn ? ['--volume-column=' + volumeColumn] : [])]
+    return { vendor, workbookToken, args, seconds, inputTimeLabel: timeLabel, timezone, closePolicy,
+      sheet, headerRow, timestampFormat, dateSystem, volumeColumn, priceType: undefined } as const
+  }
   if (vendor !== 'tradingview' && vendor !== 'ninjatrader-minute') return null
   const tradingview = vendor === 'tradingview'
   const allowed = tradingview
@@ -180,7 +215,7 @@ function childError(stderr: string): Failure {
   return fail('analysis-failed', 'Local charting could not read this window. Check the selected file and times.')
 }
 
-async function unchanged(grant: FileGrant): Promise<boolean> {
+async function unchanged(grant: Pick<FileGrant, 'file' | 'identity'>): Promise<boolean> {
   try {
     const info = await lstat(grant.file, { bigint: true })
     return info.isFile() && sameFile(grant.identity, info) && (await realpath(grant.file)) === grant.file
@@ -195,6 +230,7 @@ export function registerPonoChartIpc(
     expectedUrl: () => string
     isWindowTrusted: (event: IpcMainInvokeEvent) => boolean
     pick: (event: IpcMainInvokeEvent) => Promise<string | null>
+    pickWorkbook?: (event: IpcMainInvokeEvent) => Promise<string | null>
     pickVendor?: (event: IpcMainInvokeEvent, vendor: 'tradingview' | 'ninjatrader-minute') => Promise<string | null>
     skillDir: () => string
     runtime: () => Promise<Runtime | null>
@@ -204,10 +240,12 @@ export function registerPonoChartIpc(
 ): () => void {
   const grants = new WeakMap<WebContents, ChartGrant>()
   const pending = new WeakMap<WebContents, ChartGrant>()
+  const workbooks = new WeakMap<WebContents, WorkbookGrant>()
+  const liveWorkbooks = new Set<WorkbookGrant>()
   const liveGrants = new Set<ChartGrant>()
   let context = 0
   let selecting = false
-  let normalization: { owner: WebContents; controller: AbortController } | undefined
+  let normalization: { owner: WebContents; controller: AbortController; workbook?: WorkbookGrant } | undefined
   let active: { owner: WebContents; controller: AbortController; grant: ChartGrant } | undefined
   const permitted = (event: IpcMainInvokeEvent) =>
     options.isWindowTrusted(event) && mainDocumentAllowed(event, options.expectedUrl)
@@ -351,13 +389,65 @@ export function registerPonoChartIpc(
     return { ok: true, result: manifest }
   }
 
+  function disposeWorkbook(grant: WorkbookGrant) {
+    if (workbooks.get(grant.owner) === grant) workbooks.delete(grant.owner)
+    liveWorkbooks.delete(grant)
+    if (normalization?.workbook === grant) normalization.controller.abort()
+    clearTimeout(grant.timer)
+    grant.owner.removeListener('destroyed', grant.release)
+  }
+
+  ipc.handle('hermes:pono-chart:pick-workbook', async event => {
+    if (!permitted(event)) return denied()
+    if (active || selecting) return busy()
+    if (!options.pickWorkbook) return fail('unavailable', 'Workbook selection is unavailable.')
+    const controller = new AbortController()
+    const job = { owner: event.sender, controller }
+    normalization = job
+    selecting = true
+    const epoch = context
+    const stop = () => controller.abort()
+    event.sender.once('destroyed', stop)
+    try {
+      const file = await options.pickWorkbook(event)
+      if (context !== epoch || !permitted(event)) return expired()
+      if (!file || controller.signal.aborted) return fail('cancelled', 'No workbook selected.')
+      if (!allowedLocalPath(file) || path.extname(file).toLowerCase() !== '.xlsx') return fail('invalid-file', 'Choose a regular XLSX workbook.')
+      const identity = await lstat(file, { bigint: true })
+      const resolved = await realpath(file)
+      if (!identity.isFile() || identity.isSymbolicLink() || identity.size === 0n ||
+          identity.size > 128n * 1024n * 1024n || !allowedLocalPath(resolved) ||
+          path.extname(resolved).toLowerCase() !== '.xlsx' || !await unchanged({ file: resolved, identity })) {
+        return fail('invalid-file', 'Choose a regular XLSX workbook no larger than 128 MiB.')
+      }
+      if (context !== epoch || !permitted(event)) return expired()
+      if (controller.signal.aborted) return fail('cancelled', 'No workbook selected.')
+      const prior = workbooks.get(event.sender)
+      if (prior) disposeWorkbook(prior)
+      const grant: WorkbookGrant = { owner: event.sender, file: resolved, identity, token: randomUUID(),
+        expires: Date.now() + grantIdleMs, release: () => disposeWorkbook(grant),
+        timer: setTimeout(() => disposeWorkbook(grant), grantIdleMs) }
+      grant.timer.unref()
+      workbooks.set(event.sender, grant)
+      liveWorkbooks.add(grant)
+      event.sender.once('destroyed', grant.release)
+      return { ok: true, selection: { token: grant.token, name: path.basename(resolved) } }
+    } catch {
+      return fail('invalid-file', 'The workbook could not be opened.')
+    } finally {
+      event.sender.removeListener('destroyed', stop)
+      if (normalization === job) normalization = undefined
+      selecting = false
+    }
+  })
+
   ipc.handle('hermes:pono-chart:normalize', async (event, raw) => {
     if (!permitted(event)) return denied()
     if (active || selecting) return busy()
     const params = chartVendorOptions(raw)
-    if (!params || !options.pickVendor) return fail('invalid-options', 'Choose a supported vendor mapping for local history.')
+    if (!params || (params.vendor !== 'xlsx' && !options.pickVendor)) return fail('invalid-options', 'Choose a supported vendor mapping for local history.')
     const controller = new AbortController()
-    const job = { owner: event.sender, controller }
+    const job: NonNullable<typeof normalization> = { owner: event.sender, controller }
     normalization = job
     selecting = true
     const epoch = context
@@ -366,52 +456,76 @@ export function registerPonoChartIpc(
     event.sender.once('destroyed', stop)
     let owned: string | undefined
     try {
-      const file = await options.pickVendor(event, params.vendor)
-      if (!current()) return expired()
-      if (!file || controller.signal.aborted) return fail('cancelled', 'No history file was converted.')
-      const source = await readSelection(file, 128n * 1024n * 1024n)
-      if (!source || source.format !== (params.vendor === 'tradingview' ? 'csv' : 'txt') || source.identity.size === 0n) {
-        return fail('invalid-file', 'Choose the mapped vendor export format, up to 128 MiB.')
+      let source: FileGrant | WorkbookGrant
+      let workbook: WorkbookGrant | undefined
+      if (params.vendor === 'xlsx') {
+        workbook = workbooks.get(event.sender)
+        if (!workbook || workbook.token !== params.workbookToken || Date.now() >= workbook.expires) return expired()
+        source = workbook
+        job.workbook = workbook
+      } else {
+        const file = await options.pickVendor!(event, params.vendor)
+        if (!current()) return expired()
+        if (!file || controller.signal.aborted) return fail('cancelled', 'No history file was converted.')
+        const picked = await readSelection(file, 128n * 1024n * 1024n)
+        if (!picked || picked.format !== (params.vendor === 'tradingview' ? 'csv' : 'txt') || picked.identity.size === 0n) {
+          return fail('invalid-file', 'Choose the mapped vendor export format, up to 128 MiB.')
+        }
+        source = picked
       }
+      const sourceCurrent = () => current() && (!workbook || workbooks.get(event.sender) === workbook)
+
       const runtime = await options.runtime()
-      if (!current()) return expired()
+      if (!sourceCurrent()) return expired()
       if (controller.signal.aborted) return fail('cancelled', 'No history file was converted.')
       if (!runtime || !path.isAbsolute(runtime.python)) return fail('runtime', 'Local Python is unavailable.')
       if (!await unchanged(source)) return changed()
       owned = await mkdtemp(path.join(os.tmpdir(), 'pono-chart-normalized-'))
       const target = path.join(owned, 'normalized.csv')
+      if (!sourceCurrent()) return expired()
+      if (controller.signal.aborted) return fail('cancelled', 'History conversion stopped.')
       const result = await runLocalJson({
-        runtime, script: path.join(options.skillDir(), 'scripts', 'import_vendor_bars.py'),
-        args: [source.file, ...params.args, '--output=' + target, '--max-output-rows=250000'],
+        runtime, script: path.join(options.skillDir(), 'scripts', params.vendor === 'xlsx' ? 'import_workbook_bars.py' : 'import_vendor_bars.py'),
+        args: [source.file, ...params.args, '--output=' + target, ...(params.vendor === 'xlsx' ? [] : ['--max-output-rows=250000'])],
         trustedSiblingImport: true, signal: controller.signal, ms: 120_000, limit: 64 * 1024,
-        failure: stderr => /vendor file changed/i.test(stderr) ? changed() : /ambiguous|nonexistent|timezone|tzdata|offset/i.test(stderr)
+        failure: stderr => /(?:vendor file|workbook) changed/i.test(stderr) ? changed() : /ambiguous|nonexistent|timezone|tzdata|offset/i.test(stderr)
           ? fail('invalid-time', 'Check the export timezone and add explicit offsets for ambiguous or missing local times.')
           : /row limit/i.test(stderr)
             ? fail('source-limit', 'The export has more than 250,000 rows. Export a shorter history file.')
             : fail('invalid-vendor-data', 'The selected file does not match the vendor mapping.')
       })
-      if (!current()) return expired()
+      if (!sourceCurrent()) return expired()
       if (controller.signal.aborted) return fail('cancelled', 'History conversion stopped.')
       if (!result.ok) return result
       if (!await unchanged(source)) return changed()
       const { first, last, count } = result.result
+      const imported = obj(result.result.import)
+      if (params.vendor === 'xlsx' && (!imported || imported.vendor !== 'xlsx' ||
+          imported.sheet !== params.sheet || imported.header_row !== params.headerRow ||
+          imported.timestamp_format !== params.timestampFormat ||
+          (imported.date_system !== '1900' && imported.date_system !== '1904') ||
+          (params.dateSystem && imported.date_system !== params.dateSystem) ||
+          imported.input_time_label !== params.inputTimeLabel || imported.output_time_label !== 'start' ||
+          imported.output_timezone !== 'UTC' || imported.drop_last !== (params.closePolicy === 'drop-last') ||
+          imported.normalized_csv_written !== true)) return fail('invalid-output', 'The workbook importer returned an invalid mapping receipt.')
       if (!instant(first) || !instant(last) || Date.parse(last) < Date.parse(first) || !integer(count, 1, 250_000)) {
         return fail('invalid-output', 'The vendor importer returned an invalid history receipt.')
       }
       if (process.platform !== 'win32') await chmod(target, 0o400)
       const grant = await readSelection(target, 256n * 1024n * 1024n)
       if (!await unchanged(source)) return changed()
-      if (!grant || grant.format !== 'csv' || !current()) return expired()
+      if (!grant || grant.format !== 'csv' || !sourceCurrent()) return expired()
       if (controller.signal.aborted) return fail('cancelled', 'History conversion stopped.')
       const originalName = path.basename(source.file)
       const name = originalName + ' (normalized)'
       const selected = assignGrant(event.sender, { ...grant, format: 'csv' }, owned, name, true)
       owned = undefined
+      if (workbook) { job.workbook = undefined; disposeWorkbook(workbook) }
       return { ok: true, selection: { token: selected.token, name, format: 'csv' },
         normalization: { originalName, vendor: params.vendor, count, first, last, seconds: params.seconds,
           inputTimeLabel: params.inputTimeLabel, outputTimeLabel: 'start', outputTimezone: 'UTC',
           timezone: params.timezone, closePolicy: params.closePolicy, priceType: params.priceType,
-          volumeColumn: params.volumeColumn } }
+          volumeColumn: params.volumeColumn, ...(params.vendor === 'xlsx' ? { sheet: params.sheet, headerRow: params.headerRow, dateSystem: imported!.date_system, timestampFormat: params.timestampFormat } : {}) } }
     } catch {
       return fail('invalid-file', 'The vendor history file could not be converted locally.')
     } finally {
@@ -422,8 +536,14 @@ export function registerPonoChartIpc(
     }
   })
   ipc.handle('hermes:pono-chart:release', async (event, token) => {
+    if (!permitted(event)) return false
+    const workbook = workbooks.get(event.sender)
+    if (workbook && workbook.token === token) {
+      disposeWorkbook(workbook)
+      return true
+    }
     const grant = chartGrant(event.sender, token)
-    if (!permitted(event) || !grant) return false
+    if (!grant) return false
     dispose(grant)
     return true
   })
@@ -545,6 +665,7 @@ export function registerPonoChartIpc(
   return () => {
     context++
     normalization?.controller.abort()
+    for (const workbook of liveWorkbooks) disposeWorkbook(workbook)
     for (const grant of liveGrants) dispose(grant)
   }
 }
