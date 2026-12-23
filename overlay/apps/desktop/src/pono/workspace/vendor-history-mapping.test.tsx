@@ -308,3 +308,44 @@ it('reads bounded workbook sheet and text-header choices, never assumes mappings
     timestampColumn: 'Date', dateSystem: '1904' }))
   expect(read).not.toHaveBeenCalled()
 })
+
+it('offers explicit native Save As only after conversion is loaded, validates receipt and retains chart after cancellation',async()=>{
+  const save=vi.fn().mockResolvedValueOnce({ok:false,error:{code:'cancelled',message:'No save'}})
+    .mockResolvedValueOnce({ok:true,result:{name:'new-normalized.csv',bytes:123,count:2,first,last,seconds:60,
+      vendor:'tradingview',rangeStart:null,rangeEnd:null,outputTimezone:'UTC',outputTimeLabel:'start'}})
+  vi.stubGlobal('hermesDesktop',{ponoChartNormalize:vi.fn().mockResolvedValue(tv),ponoChartWindow:vi.fn().mockResolvedValue(page),ponoChartSaveCopy:save})
+  render(<PriceChart/>)
+  fillTv();convert()
+  await screen.findByRole('region',{name:'Vendor normalization preview'})
+  expect(screen.queryByRole('button',{name:'Save normalized copy…'})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'Load chart window'}))
+  const button=await screen.findByRole('button',{name:'Save normalized copy…'})
+  expect(save).not.toHaveBeenCalled()
+  expect(screen.getByText(/All bars admitted by the original conversion/)).toBeTruthy()
+  fireEvent.click(button)
+  await waitFor(()=>expect((button as HTMLButtonElement).disabled).toBe(false))
+  expect(save).toHaveBeenCalledWith({token:selection.token})
+  expect(screen.getByRole('img',{name:/MNQH27 candlestick chart/})).toBeTruthy()
+  fireEvent.click(button)
+  expect(await screen.findByText('Saved new-normalized.csv · 2 normalized bars.')).toBeTruthy()
+  expect(save).toHaveBeenCalledTimes(2)
+})
+
+it('warns if workspace invalidates during an in-flight Save As without exposing prior copy receipt',async()=>{
+  let invalidate=()=>{}
+  let resolve:(r:unknown)=>void=()=>{}
+  const save=vi.fn(()=>new Promise(done=>{resolve=done}))
+  vi.stubGlobal('hermesDesktop',{ponoChartNormalize:vi.fn().mockResolvedValue(tv),ponoChartWindow:vi.fn().mockResolvedValue(page),
+    ponoChartSaveCopy:save,onPonoChartInvalidated:(fn:()=>void)=>{invalidate=fn;return ()=>{}}})
+  render(<PriceChart/>)
+  fillTv();convert()
+  await screen.findByRole('region',{name:'Vendor normalization preview'})
+  fireEvent.click(screen.getByRole('button',{name:'Load chart window'}))
+  fireEvent.click(await screen.findByRole('button',{name:'Save normalized copy…'}))
+  act(()=>invalidate())
+  expect(screen.getByRole('alert').textContent).toContain('a completed copy remains there')
+  await act(async()=>resolve({ok:true,result:{name:'prior-private-name.csv',bytes:123,count:2,first,last,seconds:60,
+    vendor:'tradingview',rangeStart:null,rangeEnd:null,outputTimezone:'UTC',outputTimeLabel:'start'}}))
+  expect(screen.queryByText(/prior-private-name/)).toBeNull()
+  expect(screen.queryByRole('button',{name:'Save normalized copy…'})).toBeNull()
+})

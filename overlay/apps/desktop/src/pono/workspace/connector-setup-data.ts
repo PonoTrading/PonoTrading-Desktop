@@ -23,13 +23,31 @@ export const connectorSetupData = [
     "kind": "official_remote_mcp",
     "docs": "https://developer.webull.com/apis/docs/AI-friendly-Resources/mcp/",
     "endpoint": "https://api.webull.com/mcp",
-    "setup": "Choose Webull's Non-Trading authorization for research: it does not execute orders but can include watchlist edits. Verify market-data permissions. Any additional authorized capabilities are separately configured. The old official local Apache-2.0 repo is archived.",
+    "setup": "Webull-hosted MCP with provider-side OAuth authorization; choose accounts and Non-Trading or Trading capabilities separately. Non-Trading includes portfolio and watchlist access (including edits), not order execution; Trading generates order instructions. Cloud MCP follows your Webull App market-data entitlements, not separate OpenAPI subscriptions. Pono sign-in and live capabilities have not been tested.",
     "state": "setup_guide_only",
     "wizard": {
       "kind": "hermes_remote_oauth",
       "requires": [
-        "Eligible Webull account",
-        "Verify provider grants only Non-Trading access"
+        "Your own eligible Webull account and provider-hosted sign-in",
+        "Review account-by-account consent; choose Non-Trading for research or separately authorize Trading if intended",
+        "Check the Webull App market-data entitlement and authorization management; no shared account or data feed is included"
+      ],
+      "connection_requires_user_approval": true
+    }
+  },
+  {
+    "id": "webull-local",
+    "name": "Webull OpenAPI (local)",
+    "kind": "official_local_mcp",
+    "docs": "https://github.com/webull-inc/webull-openapi-mcp",
+    "setup": "Optional user-installed Webull OpenAPI server, distinct from Webull's hosted OAuth connection. Apache-2.0 software; market-data entitlements and API approval are separate. Official local command is uvx webull-openapi-mcp serve. The default environment is UAT (sandbox). Filter to account and market-data toolsets for research; other tools may change watchlists or place orders. This is a setup guide, not a Pono-installed package or verified live connection.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "local_stdio",
+      "requires": [
+        "Review the current official package release, LICENSE and disclaimer; install separately if desired",
+        "Personal OpenAPI app key and secret with provider-approved access and secure local credential handling",
+        "Complete Webull mobile approval/2FA as instructed; explicitly review environment and toolsets"
       ],
       "connection_requires_user_approval": true
     }
@@ -40,14 +58,14 @@ export const connectorSetupData = [
     "kind": "official_remote_mcp",
     "docs": "https://www.interactivebrokers.com/en/trading/ai-integrations.php",
     "endpoint": "https://api.ibkr.com/v1/api/mcp-public",
-    "setup": "IBKR advertises account reads, trade preparation, and optional autonomous execution for eligible users in supported clients. Hermes authentication, compatibility and available tools are unverified; review provider permissions before authorizing.",
+    "setup": "IBKR-hosted MCP authenticates on IBKR's own login screen. Standard Review & Approve access includes account and entitled market data plus trade instructions that you personally review and submit in IBKR. Separate Autonomous Trading for eligible clients can submit orders from a funded AI Partition. Review the provider's consent and permissions; Pono authentication and live compatibility are unverified.",
     "state": "setup_guide_only",
     "wizard": {
       "kind": "remote_custom_connector",
       "requires": [
-        "Active IBKR account",
-        "IBKR-owned sign-in and permissions",
-        "Confirm installed Hermes can use IBKR authorization; no compatibility test"
+        "Active IBKR account and provider-owned sign-in; never enter brokerage credentials into chat",
+        "Review & Approve creates instructions, not market orders; Autonomous Trading has separate eligibility and enrollment",
+        "Check IBKR authorization, data entitlements, and native MCP authentication instructions; no Pono compatibility test"
       ],
       "connection_requires_user_approval": true
     }
@@ -57,14 +75,15 @@ export const connectorSetupData = [
     "name": "tastytrade",
     "kind": "official_local_mcp",
     "docs": "https://developer.tastytrade.com/docs/sdks-and-tools/mcp-server/",
-    "setup": "Use vendor instructions and a reviewed version; source is MIT, vendored documentation licensed separately in NOTICE. Start in sandbox and read-only. Other capabilities require separate, explicit user configuration and must follow provider terms. Store credentials outside chat or repository.",
+    "setup": "Official self-hosted MCP: no hosted endpoint, npm package or prebuilt vendor container. Build the reviewed source yourself; Pono does not download or install it. Code is MIT; bundled vendor docs have a separate NOTICE license. Select sandbox and read-only explicitly; the vendor defaults to live production, and sandbox REST quotes and market metrics are unavailable. The API terms require approval for third-party software/integrators and restrict bulk data collection, storage and redistribution; review terms before use. Live Pono compatibility is unverified.",
     "state": "setup_guide_only",
     "wizard": {
       "kind": "local_stdio",
       "requires": [
-        "Node.js 22+ and official v1.1.1 source build",
-        "Absolute path to dist/index.js",
-        "Sandbox OAuth client ID, client secret, refresh token from user-owned credential storage"
+        "Node.js 22+ and official v1.1.1 source checkout; user runs npm ci and npm run build",
+        "Choose the absolute path to your own dist/index.js; Save may start the existing native connector probe",
+        "Sandbox OAuth client ID, client secret and refresh token through user-owned secure environment passthrough, not chat or config values",
+        "Explicit TASTYTRADE_ENV=sandbox and TASTYTRADE_READ_ONLY=1; review provider terms and live capabilities separately"
       ],
       "connection_requires_user_approval": true,
       "example": {
@@ -182,6 +201,42 @@ export const connectorSetupData = [
           "ALPACA_SECRET_KEY"
         ]
       }
+    }
+  },
+  {
+    "id": "alpaca-hosted-paper",
+    "name": "Alpaca (paper hosted)",
+    "kind": "official_remote_mcp",
+    "docs": "https://docs.alpaca.markets/us/docs/agentic",
+    "endpoint": "https://paper-api.alpaca.markets/mcp",
+    "setup": "Official Alpaca Trading MCP for paper accounts, separate from the local API-key server and from Alpaca Broker API for partners. Provider sign-in uses OAuth with client-specific settings. Paper trades are simulated; market-data plan limits still apply. This is a guide only until Pono-specific authentication compatibility is verified.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "remote_custom_connector",
+      "requires": [
+        "Your own Alpaca paper trading account",
+        "Follow official client-specific sign-in settings; no Pono credential or account is provided",
+        "Review account type, tool permissions, and data plan"
+      ],
+      "connection_requires_user_approval": true
+    }
+  },
+  {
+    "id": "alpaca-hosted-live",
+    "name": "Alpaca (live hosted)",
+    "kind": "official_remote_mcp",
+    "docs": "https://docs.alpaca.markets/us/docs/agentic",
+    "endpoint": "https://api.alpaca.markets/mcp",
+    "setup": "Official Alpaca Trading MCP for live accounts, separate from the local API-key server and from Alpaca Broker API for partners. Provider sign-in uses OAuth with client-specific settings. Live orders can move real money; market-data plan limits still apply. This is a guide only until Pono-specific authentication compatibility is verified.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "remote_custom_connector",
+      "requires": [
+        "Your own Alpaca live trading account",
+        "Follow official client-specific sign-in settings; no Pono credential or account is provided",
+        "Review account type, tool permissions, and data plan"
+      ],
+      "connection_requires_user_approval": true
     }
   },
   {

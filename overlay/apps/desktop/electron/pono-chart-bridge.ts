@@ -3,6 +3,8 @@ import { chmod, lstat, mkdtemp, realpath, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import { saveNormalizedCopy } from './pono-normalized-copy.ts'
+
 import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron'
 
 import {
@@ -24,9 +26,10 @@ function chartLabel(value: unknown, maxLength: number): value is string {
 }
 
 type Index = { dir: string; file: string; manifest?: Record<string, unknown> }
+type ConvertedCopy = { symbol:string; count:number; first:string; last:string; seconds:number; vendor:string; rangeStart:string|null; rangeEnd:string|null; sourceLabel:string|null }
 type ChartGrant = FileGrant & {
   format: 'csv' | 'parquet'; cache: Map<string, Record<string, unknown>>
-  owner: WebContents; release: () => void; timer?: ReturnType<typeof setTimeout>; index?: Index; retired?: boolean; managedDir?: string; displayName?: string
+  owner: WebContents; release: () => void; timer?: ReturnType<typeof setTimeout>; index?: Index; retired?: boolean; managedDir?: string; displayName?: string; converted?: ConvertedCopy
 }
 type HistorySourceGrant = Omit<FileGrant, 'format'> & { kind: 'xlsx' | 'mapped-csv'; owner: WebContents; release: () => void; timer: ReturnType<typeof setTimeout> }
 type ChartProgress = 'indexing' | 'loading' | 'idle'
@@ -267,6 +270,7 @@ export function registerPonoChartIpc(
     expectedUrl: () => string
     isWindowTrusted: (event: IpcMainInvokeEvent) => boolean
     pick: (event: IpcMainInvokeEvent) => Promise<string | null>
+    saveCopy?: (event: IpcMainInvokeEvent, suggestedName: string) => Promise<string | null>
     pickMappedCsv?: (event: IpcMainInvokeEvent) => Promise<string | null>
     pickWorkbook?: (event: IpcMainInvokeEvent) => Promise<string | null>
     pickVendor?: (event: IpcMainInvokeEvent, vendor: 'tradingview' | 'ninjatrader-minute') => Promise<string | null>
@@ -700,6 +704,11 @@ export function registerPonoChartIpc(
       const originalName = path.basename(source.file)
       const name = originalName + ' (normalized)'
       const selected = assignGrant(event.sender, { ...grant, format: 'csv' }, owned, name, true)
+      selected.converted = {symbol:String(params.args.find(arg=>arg.startsWith('--symbol='))?.slice(9)??'').toUpperCase(),
+        count, first, last, seconds:Number(params.seconds), vendor:params.vendor,
+        rangeStart:params.vendor==='mapped-csv'?(params.rangeStart??null):null,
+        rangeEnd:params.vendor==='mapped-csv'?(params.rangeEnd??null):null,
+        sourceLabel:params.vendor==='mapped-csv'?String(params.sourceLabel):null}
       owned = undefined
       if (workbook) { job.workbook = undefined; disposeWorkbook(workbook) }
       return { ok: true, selection: { token: selected.token, name, format: 'csv' },
@@ -720,6 +729,56 @@ export function registerPonoChartIpc(
       if (owned) await rm(owned, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 }).catch(() => undefined)
       if (normalization === job) normalization = undefined
       selecting = false
+    }
+  })
+  ipc.handle('hermes:pono-chart:save-copy', async (event, raw): Promise<Analysis> => {
+    if (!permitted(event)) return denied()
+    if (active || selecting) return busy()
+    const args=obj(raw)
+    if (!args || Object.keys(args).length!==1 || typeof args.token!=='string' || !options.saveCopy)
+      return fail('invalid-options','Choose a confirmed converted history to save as a new local CSV.')
+    // Only the promoted chart grant is eligible. A staged preview, normal
+    // file picker, other window, or renderer path cannot create a copy.
+    const grant=grants.get(event.sender)
+    if (!grant || args.token!==grant.token || grant.retired || Date.now()>=grant.expires) return expired()
+    if (!grant.managedDir || !grant.converted) return fail('invalid-options','Only successfully loaded converted history can be saved as a normalized copy.')
+    const controller=new AbortController()
+    const job={owner:event.sender,controller,grant}
+    const epoch=context
+    const current=()=>!grant.retired&&context===epoch&&permitted(event)&&grants.get(event.sender)===grant
+    active=job
+    touch(grant)
+    const stop=()=>controller.abort()
+    event.sender.once('destroyed',stop)
+    try {
+      if (!await unchanged(grant)) return changed()
+      if (!current()) return expired()
+      const suggested=grant.converted.symbol.replace(/[^A-Za-z0-9_-]/g,'_').slice(0,48)||'history'
+      const destination=await options.saveCopy(event,suggested+'-normalized.csv')
+      if (!current()) return expired()
+      if (!destination || controller.signal.aborted) return fail('cancelled','No normalized copy was saved.')
+      const timer=setTimeout(()=>controller.abort(),300_000)
+      timer.unref()
+      try {
+        const result=await saveNormalizedCopy(grant,destination,current,controller.signal)
+        if (!current()) return result.ok
+          ? fail('save-scope-changed','The selected local copy was saved before the workspace changed. Check the destination selected in Save As before retrying.')
+          : expired()
+        if (!result.ok) return result
+        const name=path.basename(destination).replace(/[\p{C}\p{Zl}\p{Zp}]/gu,' ').slice(0,180)
+        if(result.result.name!==name||result.result.bytes!==Number(grant.identity.size))
+          return fail('save-receipt','The selected local copy may have been saved, but its receipt could not be verified. Check the Save As destination before retrying.')
+        // Publication has already completed atomically. Return only the safe
+        // filename, byte count and main-owned mapping receipt.
+        return {ok:true,result:{name,bytes:Number(grant.identity.size),...grant.converted,outputTimezone:'UTC',outputTimeLabel:'start'}}
+      } finally {clearTimeout(timer)}
+    } catch {
+      return fail('save-failed','The normalized history could not be saved locally.')
+    } finally {
+      event.sender.removeListener('destroyed',stop)
+      if (grant.retired) await cleanup(grant)
+      else touch(grant)
+      if (active===job) active=undefined
     }
   })
   ipc.handle('hermes:pono-chart:release', async (event, token) => {

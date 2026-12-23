@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { connectorSetupDraft, connectorSetupRoute, krakenMarketDraftReady, tastytradeLocalEntryReady } from './connector-setup-data'
+import { connectorSetupData, connectorSetupDraft, connectorSetupRoute, krakenMarketDraftReady, tastytradeLocalEntryReady } from './connector-setup-data'
 import { ConnectorSetupPanel } from './connector-setup-panel'
 
 afterEach(() => {
@@ -84,6 +84,33 @@ describe('ConnectorSetupPanel', () => {
     expect(tastytradeLocalEntryReady('//net/dist/index.js')).toBe(false)
     expect(connectorSetupRoute('alpaca')).toBe('/capabilities?tab=connectors&ponoSetup=alpaca')
     expect(connectorSetupRoute('tastytrade')).toBe('/capabilities?tab=connectors&ponoSetup=tastytrade')
+  })
+
+  it('keeps new provider guides discoverable without pre-filling or starting a connector', () => {
+    show()
+    const rows = [
+      ['webull-local', 'Webull OpenAPI (local) · Local MCP', 'https://github.com/webull-inc/webull-openapi-mcp'],
+      ['alpaca-hosted-paper', 'Alpaca (paper hosted) · Hosted MCP', 'https://docs.alpaca.markets/us/docs/agentic'],
+      ['alpaca-hosted-live', 'Alpaca (live hosted) · Hosted MCP', 'https://docs.alpaca.markets/us/docs/agentic']
+    ] as const
+    for (const [id, caption, docs] of rows) {
+      const detail = screen.getByText(caption).closest('details')!
+      detail.open = true
+      expect(detail.textContent).toContain('Not connected from this panel.')
+      expect(detail.querySelector('a')?.getAttribute('href')).toBe(docs)
+      expect(detail.querySelector('button')).toBeNull()
+      expect(connectorSetupRoute(id)).toBeNull()
+      expect(connectorSetupDraft(id)).toBeUndefined()
+    }
+    const get = (id: string) => connectorSetupData.find(provider => provider.id === id)!
+    expect(get('webull').setup).toContain('including edits')
+    expect(get('ibkr').setup).toContain('funded AI Partition')
+    expect(get('tastytrade').setup).toContain('sandbox REST quotes and market metrics are unavailable')
+    expect(get('tastytrade').setup).toContain('separate NOTICE license')
+    expect(get('tastytrade').setup).toContain('API terms require approval')
+    expect(get('alpaca-hosted-paper')).toMatchObject({ endpoint: 'https://paper-api.alpaca.markets/mcp' })
+    expect(get('alpaca-hosted-live')).toMatchObject({ endpoint: 'https://api.alpaca.markets/mcp' })
+    expect(get('alpaca-hosted-live').setup).toContain('Live orders can move real money')
   })
 
   it('copies exactly the reviewed command without launching configuration', async () => {

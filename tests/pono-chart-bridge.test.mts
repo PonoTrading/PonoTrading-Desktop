@@ -31,13 +31,18 @@ function fixture(dir: string, file: string) {
   const owner = client()
   const secondary = client()
   let nextPick = file
+  let nextSave: string|null=null
+  let beforeSave=()=>{}
+  let beforeTrust=()=>{}
+  let saves=0
   let picks = 0
   const progress: string[] = []
   let onProgress = (_state: string) => undefined
   let beforePickerReturns = () => undefined
   const invalidate = registerPonoChartIpc({ handle: (name, handler) => { handlers.set(name, handler) } }, {
     expectedUrl: () => doc,
-    isWindowTrusted: event => event.sender === owner.sender || event.sender === secondary.sender,
+    saveCopy: async () => {saves++;beforeSave();return nextSave},
+    isWindowTrusted: event => {beforeTrust();return event.sender === owner.sender || event.sender === secondary.sender},
     pick: async () => { picks++; beforePickerReturns(); return nextPick },
     pickMappedCsv: async () => { picks++; beforePickerReturns(); return nextPick },
     pickWorkbook: async () => { picks++; beforePickerReturns(); return nextPick },
@@ -50,6 +55,7 @@ function fixture(dir: string, file: string) {
     call: (name: string, options?: unknown, event = owner) =>
       handlers.get('hermes:pono-chart:' + name)!(event, options),
     setPick: (next: string) => { nextPick = next },
+    setSave:(next:string|null)=>{nextSave=next},beforeSave:(fn:()=>void)=>{beforeSave=fn},saves:()=>saves,beforeTrust:(fn:()=>void)=>{beforeTrust=fn},
     beforePick: (callback: () => void) => { beforePickerReturns = callback },
     picks: () => picks, owner, secondary, invalidate, progress, afterProgress: (fn: typeof onProgress) => { onProgress = fn }
   }
@@ -581,4 +587,84 @@ test('mapped wide CSV uses native selected grant, bounded headers, inclusive UTC
     u.invalidate()
     await rm(work,{recursive:true,force:true})
   }
+})
+
+test('Save normalized copy requires promoted conversion and a new native-selected filename, preserves original mapping bytes',async()=>{
+  const work=await mkdtemp(path.join(os.tmpdir(),'pono-save-copy-fixtures-'))
+  const source=path.join(work,'wide.csv'),dest=path.join(work,'converted.csv')
+  const original='time,open,high,low,close,provisional\n2025-06-03T13:30:00Z,100,101,99,100,0\n2025-06-03T13:35:00Z,100,102,99,101,0\n2025-06-03T13:40:00Z,101,103,99,102,0\n2025-06-03T13:45:00Z,102,104,100,103,1\n'
+  await writeFile(source,original)
+  const u=fixture(skillDir,source)
+  try{
+    const plain=await u.call('pick')
+    assert.equal((await u.call('save-copy',{token:plain.selection.token})).error.code,'invalid-options')
+    const picked=await u.call('pick-mapped-csv')
+    const preview=await u.call('normalize',{vendor:'mapped-csv',symbol:'MNQ',seconds:300,csvToken:picked.selection.token,
+      delimiter:'comma',headerRow:1,timestampFormat:'iso',timestampColumn:'time',timeLabel:'end',
+      openColumn:'open',highColumn:'high',lowColumn:'low',closeColumn:'close',provisionalColumn:'provisional',
+      closePolicy:'drop-marked',sourceLabel:'Synthetic unadjusted',rangeStart:'2025-06-03T13:30:00Z',rangeEnd:'2025-06-03T13:40:00Z'})
+    assert.equal(preview.ok,true,JSON.stringify(preview))
+    const token=preview.selection.token
+    assert.equal((await u.call('save-copy',{token})).error.code,'selection-expired')
+    assert.equal(u.saves(),0)
+    assert.equal((await u.call('window',{...opts,token,seconds:300,end:'2025-06-03T13:35:00Z',limit:1})).ok,true)
+    assert.equal((await u.call('save-copy',{token,path:dest})).error.code,'invalid-options')
+    assert.equal((await u.call('save-copy',{token},u.secondary)).error.code,'selection-expired')
+    assert.equal((await u.call('save-copy',{token})).error.code,'cancelled')
+    u.setSave(source)
+    assert.equal((await u.call('save-copy',{token})).error.code,'destination-exists')
+    assert.equal(await readFile(source,'utf8'),original)
+    u.setSave(dest)
+    const out=await u.call('save-copy',{token})
+    assert.equal(out.ok,true,JSON.stringify(out))
+    assert.ok(!JSON.stringify(out).includes(work))
+    assert.deepEqual({name:out.result.name,count:out.result.count,seconds:out.result.seconds,first:out.result.first,last:out.result.last,
+      rangeStart:out.result.rangeStart,rangeEnd:out.result.rangeEnd,outputTimezone:out.result.outputTimezone,outputTimeLabel:out.result.outputTimeLabel},
+      {name:'converted.csv',count:2,seconds:300,first:'2025-06-03T13:30:00+00:00',last:'2025-06-03T13:35:00+00:00',
+        rangeStart:'2025-06-03T13:30:00Z',rangeEnd:'2025-06-03T13:40:00Z',outputTimezone:'UTC',outputTimeLabel:'start'})
+    const copy=await readFile(dest,'utf8')
+    assert.equal(Buffer.byteLength(copy),out.result.bytes)
+    assert.equal(copy.trim().split('\n').length,3) // entire converted range, not just the single visible chart bar
+    assert.match(copy,/13:35:00/);assert.doesNotMatch(copy,/13:25:00|13:40:00/)
+    assert.equal((await u.call('save-copy',{token})).error.code,'destination-exists')
+    assert.equal(await readFile(dest,'utf8'),copy)
+    const counterpart=path.join(work,'peer.csv')
+    const peerOriginal=`time,open,high,low,close
+2025-06-03T13:30:00Z,200,204,198,202
+2025-06-03T13:35:00Z,202,206,198,204
+`
+    await writeFile(counterpart,peerOriginal)
+    u.setPick(counterpart)
+    const peerPreview=await u.call('normalize',{vendor:'tradingview',symbol:'NQ',seconds:300,timeLabel:'start',closePolicy:'closed'})
+    assert.equal(peerPreview.ok,true,JSON.stringify(peerPreview))
+    const peerToken=peerPreview.selection.token
+    assert.equal((await u.call('window',{...opts,token:peerToken,symbol:'NQ',seconds:300,end:'2025-06-03T13:40:00Z'})).ok,true)
+    const peerCopy=path.join(work,'peer-normalized.csv');u.setSave(peerCopy)
+    assert.equal((await u.call('save-copy',{token:peerToken})).ok,true)
+    const comparison=spawnSync(python,[path.join(skillDir,'scripts','compare_series.py'),dest,peerCopy,
+      '--left-symbol','MNQ','--right-symbol','NQ','--left-series','mapped synthetic MNQ','--right-series','TV synthetic NQ','--seconds','300'],{encoding:'utf8'})
+    assert.equal(comparison.status,0,comparison.stderr)
+    assert.equal(JSON.parse(comparison.stdout).alignment.matched,2)
+    assert.equal(JSON.parse(comparison.stdout).returns.sample_size,1)
+    assert.equal(await readFile(counterpart,'utf8'),peerOriginal)
+    const postedDest=path.join(work,'already-published.csv')
+    u.setSave(postedDest)
+    u.beforeTrust(()=>{if(existsSync(postedDest)){u.beforeTrust(()=>{});u.invalidate()}})
+    const posted=await u.call('save-copy',{token:peerToken})
+    assert.equal(posted.error.code,'save-scope-changed')
+    assert.ok(!JSON.stringify(posted).includes('already-published'))
+    assert.equal(await readFile(postedDest,'utf8'),await readFile(peerCopy,'utf8'))
+    u.setPick(source)
+    const again=await u.call('normalize',{vendor:'tradingview',symbol:'MNQ',seconds:300,timeLabel:'start',closePolicy:'drop-last'})
+    assert.equal(again.ok,true,JSON.stringify(again))
+    const againToken=again.selection.token
+    assert.equal((await u.call('window',{...opts,token:againToken,seconds:300,end:'2025-06-03T13:35:00Z'})).ok,true)
+    const revokedDest=path.join(work,'revoked.csv')
+    u.setSave(revokedDest);u.beforeSave(()=>u.invalidate())
+    assert.equal((await u.call('save-copy',{token:againToken})).error.code,'selection-expired')
+    assert.equal(existsSync(revokedDest),false)
+    assert.equal((await u.call('save-copy',{token})).error.code,'selection-expired')
+    assert.equal(await readFile(source,'utf8'),original)
+    assert.equal((await readdir(work)).some(v=>v.startsWith('.pono-copy-')),false)
+  }finally{u.invalidate();await rm(work,{recursive:true,force:true})}
 })

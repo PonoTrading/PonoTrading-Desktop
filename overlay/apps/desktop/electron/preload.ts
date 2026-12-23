@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   ponoChartPickMappedCsv: () => ipcRenderer.invoke('hermes:pono-chart:pick-mapped-csv'),
   ponoChartMappedCsvHeaders: (options: unknown) => ipcRenderer.invoke('hermes:pono-chart:mapped-csv-headers', options),
   ponoChartPickWorkbook: () => ipcRenderer.invoke('hermes:pono-chart:pick-workbook'),
+  ponoChartSaveCopy: (options: unknown) => ipcRenderer.invoke('hermes:pono-chart:save-copy', options),
   ponoChartNormalize: (options: unknown) => ipcRenderer.invoke('hermes:pono-chart:normalize', options),
   ponoChartRelease: (token: string) => ipcRenderer.invoke('hermes:pono-chart:release', token),
   ponoInstallSpecialist: (id: unknown) => ipcRenderer.invoke('hermes:pono-specialist:install', id),

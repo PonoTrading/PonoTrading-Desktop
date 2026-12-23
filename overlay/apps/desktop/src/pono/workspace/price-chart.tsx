@@ -77,6 +77,7 @@ type ChartBridge = {
   ponoChartPickMappedCsv?(): Promise<{ ok: true; selection: MappedCsvSelection } | Failure>
   ponoChartMappedCsvHeaders?(request: MappedCsvHeaderRequest): Promise<{ ok: true; metadata: { headers: string[]; delimiter: string; headerRow: number } } | Failure>
   ponoChartNormalize?(mapping: HistoryMapping): Promise<Normalize>
+  ponoChartSaveCopy?(request:{token:string}): Promise<{ok:true;result:{name:string;bytes:number;count:number;first:string;last:string;seconds:number;vendor:string;rangeStart:string|null;rangeEnd:string|null;outputTimezone:'UTC';outputTimeLabel:'start'}}|Failure>
   ponoChartRelease?(token: string): Promise<boolean>
   ponoChartReload(request: { token: string }): Promise<Pick>
   ponoChartWindow(request: Request): Promise<{ ok: true; result: ChartWindow } | Failure>
@@ -237,6 +238,7 @@ export function PriceChart() {
   const [timestampFormat, setTimestampFormat] = useState('')
   const [mappedCsv, setMappedCsv] = useState<MappedCsvSelection | null>(null)
   const [normalization, setNormalization] = useState<NormalizationReceipt | null>(null)
+  const [savedCopy,setSavedCopy]=useState<{token:string;name:string;count:number}|null>(null)
   const [pending, setPending] = useState<{ grant: FileGrant; hint: NonNullable<ReturnType<typeof chartHints>>; normalization: NormalizationReceipt } | null>(null)
   const [hint, setHint] = useState<ReturnType<typeof chartHints>>(null)
   const [noAutomatic, setNoAutomatic] = useState(false)
@@ -246,7 +248,7 @@ export function PriceChart() {
   const [snapshot, setSnapshot] = useState<ChartWindow | null>(null)
   const [request, setRequest] = useState<Request | null>(null)
   const [previous, setPrevious] = useState<string[]>([])
-  const [activity, setActivity] = useState<'pick' | 'load' | 'normalize' | 'normalize-mapped' | 'metadata' | null>(null)
+  const [activity, setActivity] = useState<'pick' | 'load' | 'normalize' | 'normalize-mapped' | 'metadata' | 'save-copy' | null>(null)
   const [progress, setProgress] = useState<'indexing' | 'loading' | 'idle'>('idle')
   const busy = Boolean(activity)
   const replay = useChartReplay(snapshot, busy)
@@ -256,6 +258,7 @@ export function PriceChart() {
   useEffect(() => { setReference(null) }, [snapshot])
   const [error, setError] = useState<Failure['error'] | null>(null)
   const active = useRef(0)
+  const savingCopy=useRef(false)
   const managed = useRef<string | null>(null)
   const pendingToken = useRef<string | null>(null)
   const workbookToken = useRef<string | null>(null)
@@ -291,7 +294,9 @@ export function PriceChart() {
       setSnapshot(null)
       setRequest(null)
       setPrevious([])
-      setError(null)
+      setSavedCopy(null)
+      setError(savingCopy.current?{code:'save-scope-changed',message:'Workspace changed during Save As. If you selected a destination, check it before retrying; a completed copy remains there.'}:null)
+      savingCopy.current=false
       setActivity(null)
       setProgress('idle')
     })
@@ -675,6 +680,27 @@ export function PriceChart() {
     }
   }
 
+  const saveCopy=async()=>{
+    if(busy||replay.active||!grant||!normalization||pending||snapshot===demo||!snapshot||!native?.ponoChartSaveCopy)return
+    const current=++active.current
+    savingCopy.current=true;setActivity('save-copy');setError(null);setSavedCopy(null)
+    try{
+      const response=await native.ponoChartSaveCopy({token:grant.token})
+      if(current!==active.current)return
+      if(!response.ok){if(response.error.code!=='cancelled')setError(response.error);return}
+      const r=response.result
+      if(r.count!==normalization.count||r.first!==normalization.first||r.last!==normalization.last||
+        r.seconds!==normalization.seconds||r.vendor!==normalization.vendor||r.outputTimezone!=='UTC'||r.outputTimeLabel!=='start'||
+        (r.rangeStart?Date.parse(r.rangeStart)!==Date.parse(normalization.rangeStart??''):Boolean(normalization.rangeStart))||
+        (r.rangeEnd?Date.parse(r.rangeEnd)!==Date.parse(normalization.rangeEnd??''):Boolean(normalization.rangeEnd))||
+        !r.name||!Number.isSafeInteger(r.bytes)||r.bytes<=0){
+        setError({code:'invalid',message:'The normalized copy may have been saved, but its receipt was unexpected. Check the Save As destination before retrying.'});return
+      }
+      setSavedCopy({token:grant.token,name:r.name,count:r.count})
+    }catch{if(current===active.current)setError({code:'unavailable',message:'The normalized history copy could not be saved.'})}
+    finally{if(current===active.current){savingCopy.current=false;setActivity(null)}}
+  }
+
   const earlierHistory = request && snapshot && !previous.length ? historyWindow('earlier', request, snapshot, hint, grant) : null
   const laterHistory = request && snapshot && !snapshot.next_start ? historyWindow('later', request, snapshot, hint, grant) : null
   const displayGrant = pending?.grant ?? grant
@@ -872,6 +898,18 @@ export function PriceChart() {
             <button className={action} type="submit" disabled={busy || !vendor || (vendor === 'xlsx' && !workbook)}>{vendor === 'xlsx' ? 'Convert selected workbook' : 'Choose vendor file and convert'}</button>
           </form>
         </details>
+      )}
+      {!pending && normalization && grant && snapshot && snapshot!==demo && !replay.active && native?.ponoChartSaveCopy && (
+        <section className="pono-workbench-results" aria-label="Save normalized history">
+          <h4>Save normalized copy for Research</h4>
+          <p>{normalization.count.toLocaleString('en-US')} closed source bars · {normalization.seconds}s · UTC bar starts · {normalization.rangeStart
+            ? 'Only the explicitly mapped import range, not the original complete export.' : 'All bars admitted by the original conversion, not just this visible chart page.'} Any omitted provisional bars stay omitted.</p>
+          <p>Source: {normalization.sourceLabel??normalization.originalName} · First {normalization.first} · Last {normalization.last}. {normalization.priceType&&'Price type: '+normalization.priceType+'.'} </p>
+          <p>Choose a new local CSV filename. The original file is not changed, and existing files are never overwritten. Then select this saved CSV in Research → Compare two price series.</p>
+          <button type="button" className={action} disabled={busy} onClick={()=>void saveCopy()}>Save normalized copy…</button>
+          {activity==='save-copy'&&<><span role="status">Choosing destination or saving locally…</span><button type="button" className={action} onClick={()=>void native.ponoChartCancel?.()}>Cancel save</button></>}
+          {savedCopy?.token===grant.token&&<p role="status">Saved {savedCopy.name} · {savedCopy.count.toLocaleString('en-US')} normalized bars.</p>}
+        </section>
       )}
       {pending && (
         <section className="pono-workbench-form" aria-label="Vendor normalization preview">

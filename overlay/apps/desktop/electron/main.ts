@@ -15763,6 +15763,16 @@ const invalidatePonoChart = registerPonoChartIpc(ipcMain, {
   skillDir: () => ponoSkillDir('pono-bars'),
   pick: event => selectPonoLocalPath(event, 'chart'),
   pickVendor: selectPonoVendorFile,
+  saveCopy: async (event, suggestedName) => {
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    if (!owner || owner.isDestroyed()) return null
+    const result = await dialog.showSaveDialog(owner, {
+      title: 'Save a new normalized history CSV (no overwrite)',
+      defaultPath: suggestedName,
+      filters: [{ name: 'Normalized price CSV', extensions: ['csv'] }]
+    })
+    return result.canceled ? null : result.filePath || null
+  },
   pickMappedCsv: async event => {
     const owner = BrowserWindow.fromWebContents(event.sender)
     if (!owner || owner.isDestroyed()) return null

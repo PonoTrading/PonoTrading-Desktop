@@ -30,9 +30,19 @@ rights-cleared local file import is separate.
 
 For Webull, `python3 <skill-directory>/scripts/catalog.py webull --hermes-setup`
 prints a template using [Webull's documented OAuth flow](https://developer.webull.com/apis/docs/AI-friendly-Resources/mcp/).
-Non-Trading access does not permit order execution but can include watchlist
-edits. You decide what to authorize. Connector presets are never automatically
-assigned to specialists.
+Non-Trading access does not execute orders but can include watchlist edits;
+Trading access generates trade instructions. The hosted MCP uses Webull App
+market-data entitlements (not OpenAPI subscriptions); accounts and permission
+levels are chosen at the provider. You decide what to authorize. Connector
+presets are never automatically assigned to specialists.
+
+The separate [Webull OpenAPI local MCP](https://github.com/webull-inc/webull-openapi-mcp)
+is maintained by Webull under Apache-2.0. It is a guide-only card, not an
+installed package or native draft. The vendor documents `uvx webull-openapi-mcp serve`,
+personal OpenAPI credentials, mobile 2FA, UAT by default, and
+`WEBULL_TOOLSETS=account,market-data` for research. Review the provider's license,
+disclaimer, API approval and data subscription before setting it up yourself.
+Do not confuse those OpenAPI credentials/entitlements with hosted OAuth.
 Before sharing a command, explain that it opens an authorization flow, can expose
 account data, and ask which provider the user intends to set up. For Webull research, start with Non-Trading access. Any additional capabilities
 are separate, explicitly user-configured in native permissions, and subject to
@@ -42,15 +52,39 @@ The user runs it under their intended local Hermes profile, after confirming
 template, not a verified sign-in or a launcher. Do not run it on their behalf.
 For any provider, `catalog.py <id> --wizard` prints official entry points,
 prerequisites, and (where applicable) the endpoint or launch template. IBKR
-provides a public custom connector URL and provider-side sign-in, but this
-review does not verify the exact native Hermes auth handshake. Configure via
+provides a public custom connector URL and provider-side sign-in. Its
+[official FAQ](https://www.interactivebrokers.com/support/faq/content/connecting-ibkr-account-ai-platform-1437187133)
+distinguishes Review & Approve (trade instructions require the user's own
+submission in IBKR) from optional Autonomous Trading (eligible, separately
+funded AI Partition; orders can execute without individual review). Access to
+market data depends on account entitlement. This review does not verify the
+exact native Hermes auth handshake. Configure via
 Hermes's own custom connector UI only if its authorization matches IBKR's
 official flow. For tastytrade, download/build the tagged official release as
 its maintainers document (`npm ci` and `npm run build` from its checkout),
 use its built Node stdio entry in a sandbox profile, and supply credentials
 through the parent process's secure credential mechanism; do not paste them
 into config, chat, or a generated command. The wizard has no credential
-inputs. Vendor API wizard entries are prerequisites for a separate adapter,
+inputs. The [official source](https://github.com/tastytrade/tastytrade-mcp)
+is MIT for software and separately licensed in NOTICE for bundled documentation;
+retain both if distributing it. It is a user-managed local stdio process, not
+a hosted endpoint or a published npm package or image. Set sandbox and read-only
+explicitly: the upstream server otherwise defaults to production and sandbox
+REST market data and market metrics are unavailable. [API terms](https://assets.tastyworks.com/production/documents/USA/open_api_terms_and_conditions.pdf)
+require approval for third-party software/API integrators and restrict bulk
+collection, storage and redistribution. User-managed official MCP does not
+establish approval for a Pono-bundled API integration. No installer, credential
+capture, or Pono-hosted account or data is supplied.
+
+[Alpaca documents hosted Trading MCP](https://docs.alpaca.markets/us/docs/agentic):
+paper `https://paper-api.alpaca.markets/mcp` and live
+`https://api.alpaca.markets/mcp`. These guide-only options use client-specific
+OAuth sign-in and differ from the existing local API-key server and the
+Broker API partner program. Paper trades are simulated; live orders use real
+money; market-data plan and access rules apply. No native compatibility or
+credentials are assumed. Follow the official instructions for your client.
+
+Vendor API wizard entries are prerequisites for a separate adapter,
 not MCPs, and do not authorize market-data use or fees.
 
 Only the user should authorize through their provider or an approved

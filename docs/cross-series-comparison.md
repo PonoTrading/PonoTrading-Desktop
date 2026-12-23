@@ -55,3 +55,20 @@ invokes only the bundled script, validates its bounded output, and removes
 scratch data on completion or cancellation. Editing the input options resets
 confirmation, and an account/profile change invalidates prior selections.
 No provider connection is created by this tool.
+
+### Reuse converted chart history without CLI
+
+After importing a vendor export, workbook, or custom mapped CSV in Price
+History, review the conversion and successfully load its first chart window.
+Choose **Save normalized copy…** in the loaded chart. The native Save As dialog
+creates a new CSV with the original conversion's closed source bars and UTC
+bar-start timestamps, not just the visible page or a chart aggregation. For a
+range-limited mapped conversion the output contains only that selected range.
+Dropped provisional bars remain omitted. Save As never overwrites existing
+files, even if another process creates the filename during the copy; use a
+local folder supporting exclusive hard-link publication (for example APFS, HFS+, NTFS or Linux local filesystems). Some removable or network filesystems do not support hard links; the operation fails safely rather than overwriting or exposing a partial copy. A copy is only made
+after explicit native selection and can be cancelled while writing. Once the copy is atomically published, it remains at the selected destination even if the user signs out or changes workspace; no prior-account receipt is surfaced in the new workspace. The
+original and temporary normalized source remain unchanged. Then select the saved
+file in Compare two price series and explicitly supply the mapping's symbol,
+source/series and interval. This does not infer matching contract or adjustment
+conventions.

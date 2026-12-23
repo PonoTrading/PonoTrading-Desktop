@@ -17,7 +17,7 @@ class TestPonoConnectors(unittest.TestCase):
         result = self.cli()
         self.assertEqual(result.returncode, 0, result.stderr)
         rows = json.loads(result.stdout)
-        expected = {"tradingview", "webull", "ibkr", "tastytrade", "tradovate", "topstepx", "rithmic", "cqg", "alpaca", "schwab", "tradestation", "tradestation-mcp", "tradier", "etrade", "robinhood", "fidelity", "coinbase", "coinbase-mcp", "kraken", "kraken-mcp"}
+        expected = {"tradingview", "webull", "webull-local", "ibkr", "tastytrade", "tradovate", "topstepx", "rithmic", "cqg", "alpaca", "alpaca-hosted-paper", "alpaca-hosted-live", "schwab", "tradestation", "tradestation-mcp", "tradier", "etrade", "robinhood", "fidelity", "coinbase", "coinbase-mcp", "kraken", "kraken-mcp"}
         self.assertEqual({row["id"] for row in rows}, expected)
         self.assertEqual(len(rows), len(expected))
         for row in rows:
@@ -26,7 +26,7 @@ class TestPonoConnectors(unittest.TestCase):
             self.assertEqual(public_url.scheme, "https")
             self.assertIsNone(public_url.username)
             self.assertIn(public_url.query, ("", "language=en_US"))
-            self.assertEqual("endpoint" in row, row["id"] in {"tradingview", "webull", "ibkr", "tradestation-mcp", "robinhood", "coinbase-mcp"})
+            self.assertEqual("endpoint" in row, row["id"] in {"tradingview", "webull", "ibkr", "tradestation-mcp", "robinhood", "coinbase-mcp", "alpaca-hosted-paper", "alpaca-hosted-live"})
 
     def test_tradingview_discovery_is_an_offline_guide(self):
         item = json.loads(self.cli("tradingview", "--wizard").stdout)
@@ -46,6 +46,8 @@ class TestPonoConnectors(unittest.TestCase):
         self.assertEqual(self.cli("webull", "--hermes-setup").stdout.strip(),
                          "hermes mcp add pono-webull --url https://api.webull.com/mcp --auth oauth")
         self.assertNotEqual(self.cli("ibkr", "--hermes-setup").returncode, 0)
+        for provider in ("webull-local", "alpaca-hosted-paper", "alpaca-hosted-live"):
+            self.assertNotEqual(self.cli(provider, "--hermes-setup").returncode, 0)
 
     def test_wizard(self):
         for provider in ("ibkr", "tastytrade", "tradovate", "topstepx", "rithmic", "cqg"):
