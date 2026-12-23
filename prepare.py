@@ -34,7 +34,13 @@ def configure_klinecharts(output):
         raise ValueError('Unexpected existing KLineChart entry in pinned upstream lockfile')
 
     def insert_unique(data, anchor, lines):
-        anchor, lines = anchor.encode(), lines.encode()
+        # Git on Windows can check out the overlay manifest with CRLF while
+        # the pinned upstream lockfile is extracted byte-for-byte with LF.
+        # Match each file's uniform convention without changing other bytes.
+        newline = b'\r\n' if b'\r\n' in data else b'\n'
+        if newline == b'\r\n' and b'\n' in data.replace(b'\r\n', b''):
+            raise ValueError('Mixed newline conventions in KLineChart assembly input')
+        anchor, lines = (value.encode().replace(b'\n', newline) for value in (anchor, lines))
         if data.count(anchor) != 1:
             raise ValueError('Pinned upstream KLineChart assembly context changed; review the dependency pin')
         return data.replace(anchor, anchor + lines, 1)

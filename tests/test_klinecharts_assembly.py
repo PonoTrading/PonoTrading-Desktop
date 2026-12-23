@@ -72,6 +72,23 @@ class KLineChartsAssembly(unittest.TestCase):
             self.assertEqual(manifest.read_bytes(), DESKTOP)
             self.assertEqual(lock.read_bytes(), drift)
 
+    def test_windows_manifest_crlf_with_upstream_lf_lockfile(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            manifest = path / 'apps/desktop/package.json'
+            manifest.parent.mkdir(parents=True)
+            original = DESKTOP.replace(b'\n', b'\r\n')
+            manifest.write_bytes(original)
+            lock = path / 'pnpm-lock.yaml'
+            lock.write_bytes(LOCK)
+            configure_klinecharts(path)
+            self.assertEqual(
+                manifest.read_bytes().replace(b'    "klinecharts": "10.1.1",\r\n', b''),
+                original,
+            )
+            self.assertIn(b'klinecharts@10.1.1', lock.read_bytes())
+            self.assertNotIn(b'\r\n', lock.read_bytes())
+
     def test_notices_are_exact_release_bytes(self):
         for name, sha in {
             'LICENSE': 'ff8311d55ca5766d3888c688b0ecc0f292289a659e45bfee4dfc0870ab74e4ca',

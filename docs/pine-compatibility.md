@@ -16,3 +16,34 @@ Treat script engines as code execution, not mere data parsing. Require an isolat
 An independently installed PineTS CLI may eventually be exposed through a generic local script-engine interface with the same isolation and validation. A separate subprocess does not by itself resolve AGPL obligations for a combined distributed product. Review the exact deployment and license before bundling, auto-installing, or promoting official support.
 
 A second isolated test of exact npm `pinets@0.13.2` (AGPL-3.0-only package; registry integrity SHA-512 `DWaPZ7Hibg0kx2vJi5tpQq+F8P9Xi0yAJ1RzFkg/GcBUe9aCUL0z69eJyphJUHQyzxsaqoHUhG/bzxwXwoMfrA==`) ran the original v5 and v6 eight-bar indicator in the same bounded no-network/no-file runtime. It agreed on timestamps, prior close, SMA and RSI (within numerical rounding), and ATR3 matched an independent Wilder-recurrence control. **PineTS produced the same SMA-seeded EMA3 sequence as AlphaResin.** Neither passed the documented first-source-seeded EMA control. A different license or commercial purchase would not establish numeric parity. No strategy or multi-timeframe parity tested, no engine installed in the workstation, and no license change recommended on this evidence.
+
+## Reproducible developer-only acceptance fixture (AlphaResin 0.1.7)
+
+The synthetic fixture in [tests/pine-alpharesin-conformance.mjs](../tests/pine-alpharesin-conformance.mjs) is deliberately not part of app startup, packaging, or user script execution. No runtime dependency is added. In a disposable developer checkout, fetch the exact npm tarball separately and verify its SHA-512 against the pin above before extraction; preserve the upstream LICENSE and NOTICE. The fixture additionally checks the bundled `index.js` SHA-256 before importing it, takes no user dataset or Pine input, and uses exclusively original fixed synthetic scripts. Run only in a read-only, no-network OS sandbox with no credentials or other applications/data mounted, a 15-second external wall-clock timeout and a memory cap. Node permission mode is defense in depth, not a production sandbox. For example, **inside that isolated environment**, with Node 24+ and the verified extracted package:
+
+```sh
+# PACKAGEDIR is the absolute path of the verified unpacked npm package.
+# FIXTURE is the absolute path of tests/pine-alpharesin-conformance.mjs.
+# NODE is the absolute path of Node 24+.
+env -i PATH=/usr/bin:/bin TZ=UTC timeout 15 "$NODE" \
+  --max-old-space-size=128 --permission \
+  --allow-fs-read="$PACKAGEDIR" --allow-fs-read="$FIXTURE" \
+  "$FIXTURE" "$PACKAGEDIR/index.js" --baseline
+```
+
+Use `--strict` (the default) for the numeric eligibility gate. It exits nonzero for any mismatch; `--baseline` only confirms reproduction of the currently pinned known failures and fails on unexpected mismatches or fixes. Neither mode establishes full TradingView parity, permission to run arbitrary scripts, or permission to redistribute an engine. Review new package bytes and baselines before changing the pin. This is developer-only Linux cloud evidence; Windows/macOS sandbox design and operation remain separate.
+
+On Dec. 23, 2026, 21 checks each for original Pine v5 and v6 (42 total) reproduced 34 passes and 8 known mismatches, four per version. References are independent formulas, explicit timestamp controls and local coverage expectations, not captured TradingView runtime data. Checks passed for ordinary SMA3, RSI3, ATR3, previous close, `na`/`nz`, missing volume, observed bars separated by a missing five-minute slot, exact UTC start/end timestamps, IANA minutes, complete aligned 15-minute higher-timeframe (HTF) values with gaps on/off and prior-confirmed offset, and a single simulated entry/exit with zero fees and default next-open fills. Strategy fixture is a synthetic simulation, not a live order or a production backtest validation.
+
+Known failures:
+
+| Check | Expected reference | Actual pinned runtime |
+|---|---|---|
+| EMA3 initialization | first source = 100; second = 100.5 | first two null; SMA seed = 100 on third bar |
+| SMA3 across a deliberately missing source value | next valid third observation: 101.6667 | remains null for two more bars |
+| `hour(time,"America/New_York")` across spring-forward/fall-back | 1, 3, 1, 1 | 6, 7, 5, 6 (UTC) |
+| Incomplete local 15m HTF window at dataset end, gaps off, lookahead off | last confirmed close remains 106 | prematurely returns 108 on final observed 5m bar |
+
+The HTF failure is a conservative **local dataset coverage** requirement, not a claim about TradingView's current unconfirmed realtime display: only eight closed 5m observations were supplied, leaving the ninth missing from the last 15m group. Historical complete groups passed, but the runtime's trailing output must not be treated as a confirmed value. Never infer exchange session boundaries or synthesize missing data. The DST control uses explicit UTC instants on 2026-03-08 and 2026-11-01 solely to check IANA offsets, not to imply an exchange was open.
+
+References: [v6 SMA](https://www.tradingview.com/pine-script-reference/v6/#fun_ta.sma), [v6 EMA](https://www.tradingview.com/pine-script-reference/v6/#fun_ta.ema), [v6 ATR](https://www.tradingview.com/pine-script-reference/v6/#fun_ta.atr), [v6 RSI](https://www.tradingview.com/pine-script-reference/v6/#fun_ta.rsi), [Pine time and IANA zones](https://www.tradingview.com/pine-script-docs/concepts/time/), [HTF and lookahead](https://www.tradingview.com/pine-script-docs/concepts/other-timeframes-and-data/), [strategy execution](https://www.tradingview.com/pine-script-docs/concepts/strategies/). The strict gate currently **fails**; do not expose this engine as compatible, silently substitute its values, or modify the native analytical EMA semantics based on these tests alone.

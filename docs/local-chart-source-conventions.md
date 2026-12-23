@@ -7,3 +7,22 @@ The desktop chart's **Import TradingView or NinjaTrader history** workflow asks 
 A synthetic test with candles at 14:30Z and 14:31Z and a lone 105 high on the first minute verifies that the known NinjaTrader native Minute 14:31Z and 14:32Z end-stamped source converts to the same opening candle as the start-stamped file in both direct and indexed readers. Passing the shifted timestamps directly to a start-only reader does not find the opening candle. No real user spreadsheet was used.
 
 The displayed coverage count is expected **wall-clock** slots, not a verified session calendar. In a fictional ordinary equity futures session from 16:55 to 18:05 ET where a 17:00–18:00 ET maintenance interval is assumed, a complete set of ten tradable candles produces 60 absent wall-clock slots, and removing 18:02 produces 61. The app does not distinguish scheduled closure from unintended loss unless a separately verified schedule is applied. Both direct and indexed readers preserve the exact observed candles. No simulated missing-price fill. Time-accurate and observed-bar canvas views must label their gap treatment distinctly. The local page-warmed indicators reset on missing/partial bars, not necessarily equivalent to an exchange-session-aware or full-history indicator.
+
+## Explicit offline Excel workbook conversion (CLI)
+
+The separate dependency-free `overlay/skills/finance/pono-bars/scripts/import_workbook_bars.py` supports a deliberately narrow XLSX worksheet format. This is **not yet the native desktop pick/preview path**. Choose one worksheet containing one exact instrument, and explicitly map the header row and column names. Header names match case-insensitively after trimming; duplicate normalized names are rejected. The workbook's date system is read from its metadata (OOXML default 1900); explicitly confirm 1900 or 1904 for serial cells. No date system or source timezone is guessed from the dates.
+
+Example, using Python from the prepared runtime:
+
+```sh
+python skills/finance/pono-bars/scripts/import_workbook_bars.py history.xlsx \
+  --sheet "MNQ minute history" --header-row 1 --symbol MNQH27 \
+  --timestamp-column Time --open-column Open --high-column High \
+  --low-column Low --close-column Close --volume-column Volume \
+  --timestamp-format excel-serial --date-system 1900 --timezone America/New_York \
+  --time-label end --seconds 60 --confirmed-closed --output normalized-history.csv
+```
+
+For ISO text/Excel date cells, use `--timestamp-format iso`; explicit offsets take precedence, and naive dates still require an IANA timezone. Use `--drop-last` only for a strictly chronological export with a potentially unfinished final bar. The interval is an explicit UTC-aligned intraday grid; misaligned bars, ambiguous or nonexistent local DST times, fictitious Excel serial day 60 (1900), and non-whole-second serial timestamps are rejected. A 100-microsecond tolerance is used only to correct floating-point Excel serial representation to a whole second, not to shift the bar interval. Prices and volume must be literal decimal values, without currency or thousands separators; omit volume mapping for unknown volume.
+
+The converter reads standard non-macro OOXML with bounded ZIP/XML parsing, one selected sheet, no formula evaluation, external fetch, or extracted files. Mapped formula cells (even cached values), duplicate headers and cells, external relationships, macro content, invalid OHLC, and unsupported formats are rejected. Limits: source 128 MiB, expanded archive 512 MiB, selected worksheet XML 128 MiB, 250,000 nonblank input data rows, 100,000 shared strings with additional text/metadata limits. Workbooks exceeding these bounds should be exported in explicit normalized CSV/Parquet instead. Original source is opened read-only and checked for changes; destination must be a new CSV on a writable local filesystem supporting atomic hard links. Output normalizes to UTC bar starts and is validated by the same deterministic analyzer as vendor CSV; no partial destination is published. Open the completed CSV in the existing native charts and verify the first candle/known high-low against the spreadsheet before analyzing full history.
