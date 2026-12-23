@@ -64,7 +64,8 @@ it('cannot save tastytrade until the user supplies the local build path', () => 
 it.each([
   ['tradier', 'tradier_market.py', { PONO_TRADIER_ENV: 'sandbox' }],
   ['tradovate', 'tradovate_positions.py', { PONO_TRADOVATE_ENV: 'demo' }],
-  ['topstepx', 'topstepx_positions.py', {}]
+  ['topstepx', 'topstepx_positions.py', {}],
+  ['tradestation', 'tradestation_positions.py', { PONO_TRADESTATION_ENV: 'sim' }]
 ] as const)('keeps %s inert until valid local paths and an explicit Save', (id, script, env) => {
   const addServerEntry = vi.fn().mockResolvedValue(false)
   const controller = { servers: {}, addServerEntry } as unknown as AddServerDialogProps['controller']

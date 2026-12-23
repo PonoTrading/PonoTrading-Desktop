@@ -533,6 +533,9 @@ def main():
     for action in ('list', 'analytics', 'create', 'update', 'delete', 'preview-import', 'import-csv', 'export-csv'):
         p = actions.add_parser(action)
         p.add_argument('--kind', choices=KINDS, required=True)
+        if action == 'analytics':
+            p.add_argument('--start')
+            p.add_argument('--end')
         if action == 'list':
             p.add_argument('--limit', type=int, default=100)
             p.add_argument('--offset', type=int, default=0)
@@ -552,7 +555,7 @@ def main():
         body = entry_stdin(a.kind) if a.command in ('create', 'update') else None
         if a.command == 'analytics':
             from ledger_analytics import read_report
-            print(stable(read_report(a.data_root, a.account_id, a.workspace_id, a.kind)))
+            print(stable(read_report(a.data_root, a.account_id, a.workspace_id, a.kind, a.start, a.end)))
             return
         db = scoped_db(a.data_root, a.account_id, a.workspace_id)
         if a.command == 'list':

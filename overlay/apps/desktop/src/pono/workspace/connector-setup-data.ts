@@ -201,17 +201,35 @@ export const connectorSetupData = [
     }
   },
   {
+    "id": "tradestation-mcp",
+    "name": "TradeStation Hosted MCP",
+    "kind": "official_remote_mcp",
+    "docs": "https://www.tradestation.com/insights/2026/07/16/mcp-chatgpt/",
+    "endpoint": "https://mcp.tradestation.com/v2/mcp",
+    "setup": "Official TradeStation-hosted MCP. Confirm separate supported MCP access through TradeStation HUB. Hermes OAuth compatibility is unverified. No account is connected from this panel.",
+    "state": "setup_guide_only",
+    "wizard": {
+      "kind": "remote_custom_connector",
+      "requires": [
+        "Existing supported MCP access; confirm eligibility in TradeStation HUB",
+        "Provider-owned OAuth approval; review requested broker capabilities"
+      ],
+      "connection_requires_user_approval": true
+    }
+  },
+  {
     "id": "tradestation",
-    "name": "TradeStation",
+    "name": "TradeStation API / Positions",
     "kind": "official_api",
     "docs": "https://api.tradestation.com/docs/",
-    "setup": "Use the official Brokerage API. Keep research separate from order access.",
+    "setup": "Optional Pono MCP reads one approved TradeStation account's position snapshot. SIM is the default; it has no order or market-data tools.",
     "state": "setup_guide_only",
     "wizard": {
       "kind": "vendor_api",
       "requires": [
-        "Eligible client and API access",
-        "Vendor-issued OAuth app and appropriate read scopes"
+        "Approved personal TradeStation API access; vendor advertises a funded account with a $10,000 minimum balance and no separate API subscription",
+        "User-approved OAuth access token with ReadAccount; vendor app defaults may also include Trade. Request minimum permissions.",
+        "Use your own account ID and Python environment; see TRADESTATION-SETUP.md"
       ],
       "connection_requires_user_approval": true
     }
@@ -314,7 +332,7 @@ export const connectorSetupData = [
 ] as const
 
 export function connectorSetupPreset(id: string | null) {
-  if (id !== 'ibkr' && id !== 'tradingview' && id !== 'webull' && id !== 'alpaca' && id !== 'tastytrade' && id !== 'tradier' && id !== 'tradovate' && id !== 'topstepx') return null
+  if (id !== 'ibkr' && id !== 'tradingview' && id !== 'webull' && id !== 'alpaca' && id !== 'tastytrade' && id !== 'tradier' && id !== 'tradovate' && id !== 'topstepx' && id !== 'tradestation' && id !== 'tradestation-mcp') return null
   return connectorSetupData.find(provider => provider.id === id) ?? null
 }
 
@@ -330,6 +348,13 @@ export function connectorSetupDraft(id: string | null) {
   }
   if ('endpoint' in provider) {
     return { name: `pono-${provider.id}`, url: provider.endpoint, transport: 'http', auth: 'oauth' } as const
+  }
+  if (provider.id === 'tradestation') {
+    return {
+      name: 'pono-tradestation', transport: 'stdio' as const, command: '',
+      args: [{ id: -1, value: '' }],
+      env: [{ id: -1, key: 'PONO_TRADESTATION_ENV', value: 'sim' }]
+    }
   }
   if (provider.id === 'topstepx') {
     return {
@@ -370,6 +395,7 @@ export function ponoLocalAdapterScript(id: string | undefined) {
   if (id === 'pono-tradier') return 'tradier_market.py'
   if (id === 'pono-tradovate') return 'tradovate_positions.py'
   if (id === 'pono-topstepx') return 'topstepx_positions.py'
+  if (id === 'pono-tradestation') return 'tradestation_positions.py'
   return undefined
 }
 

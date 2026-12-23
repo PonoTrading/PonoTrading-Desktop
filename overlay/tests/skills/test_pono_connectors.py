@@ -17,7 +17,7 @@ class TestPonoConnectors(unittest.TestCase):
         result = self.cli()
         self.assertEqual(result.returncode, 0, result.stderr)
         rows = json.loads(result.stdout)
-        expected = {"tradingview", "webull", "ibkr", "tastytrade", "tradovate", "topstepx", "rithmic", "cqg", "alpaca", "schwab", "tradestation", "tradier", "etrade", "robinhood", "fidelity", "coinbase", "kraken"}
+        expected = {"tradingview", "webull", "ibkr", "tastytrade", "tradovate", "topstepx", "rithmic", "cqg", "alpaca", "schwab", "tradestation", "tradestation-mcp", "tradier", "etrade", "robinhood", "fidelity", "coinbase", "kraken"}
         self.assertEqual({row["id"] for row in rows}, expected)
         self.assertEqual(len(rows), len(expected))
         for row in rows:
@@ -26,7 +26,7 @@ class TestPonoConnectors(unittest.TestCase):
             self.assertEqual(public_url.scheme, "https")
             self.assertIsNone(public_url.username)
             self.assertIn(public_url.query, ("", "language=en_US"))
-            self.assertEqual("endpoint" in row, row["id"] in {"tradingview", "webull", "ibkr"})
+            self.assertEqual("endpoint" in row, row["id"] in {"tradingview", "webull", "ibkr", "tradestation-mcp"})
 
     def test_select(self):
         result = self.cli("webull")

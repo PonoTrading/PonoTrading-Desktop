@@ -26,3 +26,5 @@ than silently substituting a value. Reports have explicit resource caps (200 tra
 groups and 1,000 groups per business dimension); an oversized breakdown fails
 instead of showing misleading partial totals. These are historical descriptions,
 not predictions or tax advice.
+
+Business ledger analytics accepts optional inclusive stored-calendar-date bounds. In the app, set **Start date**, **End date**, or both before clicking **Analyze business ledger**. The CLI supports `analytics --kind expense --start YYYY-MM-DD --end YYYY-MM-DD`. Every total and breakdown uses the exact same requested range; no rows or groups are silently omitted within it. A report above the 1,000-group bound still fails without partial results; choose a shorter range. The closed-trades report is not affected.

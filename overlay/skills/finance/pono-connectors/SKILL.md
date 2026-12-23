@@ -132,3 +132,10 @@ the app's `resources/pono-connectors/scripts` directory (on macOS,
 `Contents/Resources/pono-connectors/scripts`). Nothing launches until you save
 and Hermes performs its normal probe. The adapter calls the provider only
 when you invoke the account-positions tool.
+
+## TradeStation: optional account positions MCP
+
+[Setup](scripts/TRADESTATION-SETUP.md) uses your own ReadAccount access token,
+one approved account, and SIM by default. Configure opens a local stdio draft;
+nothing launches before Save and the adapter does not contact TradeStation
+until the positions tool is invoked.

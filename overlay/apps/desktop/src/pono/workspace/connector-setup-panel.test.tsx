@@ -28,6 +28,10 @@ describe('ConnectorSetupPanel', () => {
       name: 'pono-webull', url: 'https://api.webull.com/mcp', transport: 'http', auth: 'oauth'
     })
     expect(connectorSetupDraft('webull&url=https://arbitrary.example')).toBeUndefined()
+    expect(connectorSetupRoute('tradestation-mcp')).toBe('/capabilities?tab=connectors&ponoSetup=tradestation-mcp')
+    expect(connectorSetupDraft('tradestation-mcp')).toEqual({
+      name: 'pono-tradestation-mcp', url: 'https://mcp.tradestation.com/v2/mcp', transport: 'http', auth: 'oauth'
+    })
     expect(connectorSetupRoute('ibkr')).toBe('/capabilities?tab=connectors&ponoSetup=ibkr')
     expect(connectorSetupDraft('ibkr')).toEqual({
       name: 'pono-ibkr', url: 'https://api.ibkr.com/v1/api/mcp-public', transport: 'http'

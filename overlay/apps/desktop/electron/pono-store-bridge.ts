@@ -18,7 +18,7 @@ import {
   sameFile
 } from './pono-bars-bridge.ts'
 
-import { analyticsWire } from './pono-analytics-wire.ts'
+import { analyticsWire, ledgerDate } from './pono-analytics-wire.ts'
 
 type Kind = 'trade' | 'expense' | 'income'
 type Command = 'analytics' | 'list' | 'create' | 'update' | 'delete' | 'preview-import' | 'import-csv' | 'export-csv'
@@ -182,7 +182,7 @@ function classifyFailure(raw: string): Failure {
   // Messages may have account or folder names. None of them cross IPC.
   if (/no such file|could not read|permission denied/i.test(raw)) return fail('file-unavailable', 'The selected CSV or local store was unavailable.')
   if (/conflict|revision|not found|changed/i.test(raw)) return fail('conflict', 'The data changed or a record conflicts. Refresh and try again.')
-  if (/too many analytics groups/i.test(raw)) return fail('analytics-limit', 'This workspace exceeds the bounded analytics report size.')
+  if (/too many analytics groups/i.test(raw)) return fail('analytics-limit', 'This report is too large. For the business ledger, choose a shorter date range and run it again.')
   if (/already exists|would overwrite/i.test(raw)) return fail('export-exists', 'That CSV already exists. Choose a new filename.')
   return fail('invalid-record', 'Check the required fields, exact decimals, and normalized CSV columns.')
 }
@@ -287,15 +287,25 @@ export function registerPonoStoreIpc(
     const payload = object(raw)
     const kind = domainKind(payload?.kind)
     if (!kind || !payload) return fail('invalid-options', 'Choose Journal, Expenses or Income.')
-    if (command === 'analytics' && (kind === 'income' || Object.keys(payload).some(key => key !== 'kind' && key !== 'scopeGeneration'))) {
-      return fail('invalid-options', 'Choose the local trade journal or business ledger report.')
-    }
     const current = status(event.sender)
     if (payload.scopeGeneration !== current.generation) return stale()
     const scope = currentScope(event.sender)
     if (!scope || !scopeKey.test(scope.key)) return unavailable()
 
     const fields = ['--kind=' + kind]
+    if (command === 'analytics') {
+      const { start, end } = payload
+      if (kind === 'income' || Object.keys(payload).some(key => !['kind', 'scopeGeneration', 'start', 'end'].includes(key)) ||
+          (kind === 'trade' && (Object.hasOwn(payload, 'start') || Object.hasOwn(payload, 'end')))) {
+        return fail('invalid-options', 'Choose the local trade journal or business ledger report.')
+      }
+      if ((start !== undefined && !ledgerDate(start)) || (end !== undefined && !ledgerDate(end)) ||
+          (typeof start === 'string' && typeof end === 'string' && start > end)) {
+        return fail('invalid-options', 'Choose valid start and end dates in order.')
+      }
+      if (start !== undefined) fields.push('--start=' + start)
+      if (end !== undefined) fields.push('--end=' + end)
+    }
     let input: string | undefined
     let nt8: Args | undefined
     if (Object.hasOwn(payload, 'nt8')) {
@@ -410,6 +420,12 @@ export function registerPonoStoreIpc(
       if (!result.ok) return result
       const wire = sanitizeResult(command, kind, result.result)
       if (!wire.ok) return wire
+      if (command === 'analytics' && kind === 'expense') {
+        const range = object(wire.result.date_range)
+        if ((range?.start ?? undefined) !== payload.start || (range?.end ?? undefined) !== payload.end) {
+          return fail('invalid-output', 'The report did not match the requested date range.')
+        }
+      }
 
       if (command === 'preview-import' && inputGrant) {
         if (!await unchanged(inputGrant)) return fail('file-changed', 'The CSV changed. Preview it again before importing.')

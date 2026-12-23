@@ -1,3 +1,5 @@
+import csv
+from datetime import date, timedelta
 import json
 from pathlib import Path
 import sqlite3
@@ -15,12 +17,13 @@ class AnalyticsTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.data = Path(temp.name) / 'scope'
 
-    def command(self, action, kind, body=None, account='local', workspace='current', failing=False):
+    def command(self, action, kind, body=None, account='local', workspace='current', failing=False, flags=()):
         p = subprocess.run([sys.executable, '-B', SCRIPT, '--data-root', self.data, '--account-id', account,
-                            '--workspace-id', workspace, action, '--kind', kind],
+                            '--workspace-id', workspace, action, '--kind', kind, *flags],
                            text=True, input=json.dumps(body), capture_output=True)
         if failing:
             self.assertNotEqual(p.returncode, 0)
+            self.assertEqual(p.stdout, "")
             return p.stderr
         self.assertEqual(p.returncode, 0, p.stderr)
         return json.loads(p.stdout)
@@ -72,6 +75,44 @@ class AnalyticsTest(unittest.TestCase):
         self.assertEqual(totals['JPY']['net'], '-3')
         self.assertEqual(next(row for row in report['by_category'] if (row['currency'], row['label']) == ('USD', 'Fees'))['count'], 2)
         self.assertEqual(len(report['by_date']), 3)
+
+    def test_date_range_recovers_complete_1000_bucket_report_and_rejects_1001(self):
+        self.data.parent.mkdir(exist_ok=True)
+        file = self.data.parent / 'dates.csv'
+        start = date(2023, 1, 1)
+        last = start + timedelta(days=1000)
+        with file.open('w', newline='') as stream:
+            writer = csv.writer(stream)
+            writer.writerow(('date', 'description', 'category', 'amount', 'currency'))
+            writer.writerows((start + timedelta(days=i), 'Synthetic', 'Data', '0.01', 'USD')
+                             for i in range(1000))
+        self.command('import-csv', 'expense', flags=('--file', str(file), '--origin', 'local'))
+        full = self.command('analytics', 'expense')
+        self.assertEqual((len(full['by_date']), full['totals'][0]['net']), (1000, '-10'))
+        self.command('create', 'income', dict(currency='USD', date=str(last), category='Services',
+                     amount='100', description='Synthetic boundary'))
+        self.assertIn('Too many analytics groups', self.command('analytics', 'expense', failing=True))
+        self.assertIn('Too many analytics groups', self.command('analytics', 'expense', failing=True,
+                      flags=('--start', str(start), '--end', str(last))))
+        end = last - timedelta(days=1)
+        report = self.command('analytics', 'expense', flags=('--start', str(start), '--end', str(end)))
+        self.assertEqual(report['date_range'], {'start': str(start), 'end': str(end)})
+        self.assertEqual(report['totals'], full['totals'])
+        self.assertEqual(report['by_date'], full['by_date'])
+        self.assertEqual(report['by_category'], full['by_category'])
+        tail = self.command('analytics', 'expense', flags=('--start', str(last)))
+        self.assertEqual(tail['date_range'], {'start': str(last), 'end': None})
+        self.assertEqual((tail['totals'][0]['count'], tail['totals'][0]['net']), (1, '100'))
+
+    def test_invalid_ranges_rejected_before_storage_access(self):
+        for flags in (('--start', '2025-02-29'), ('--start', '2025-02-28', '--end', '2025-02-27')):
+            self.assertIn('date', self.command('analytics', 'expense', failing=True, flags=flags))
+        self.assertIn('only to the business ledger', self.command('analytics', 'trade', failing=True,
+                          flags=('--start', '2026-01-01')))
+        empty = self.command('analytics', 'expense', flags=('--end', '2024-02-29'))
+        self.assertEqual(empty['date_range'], {'start': None, 'end': '2024-02-29'})
+        self.assertEqual(empty['totals'], [])
+        self.assertFalse(self.data.exists())
 
     def test_ambiguous_legacy_metadata_fails_closed(self):
         self.trade(1, '3', '0')

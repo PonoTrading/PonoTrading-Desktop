@@ -1,5 +1,7 @@
 """Deterministic analytics over the current scoped local ledger snapshot."""
 import json
+from datetime import date
+import re
 from collections import deque
 from decimal import Decimal, localcontext
 
@@ -45,17 +47,42 @@ def checked_bucket(collection, key, factory, cap=CAP):
     return collection.setdefault(key, factory()) if key not in collection else collection[key]
 
 
-def analyze(db, kind):
+def report_range(kind, start, end):
+    if kind == 'trade' and (start is not None or end is not None):
+        raise ValueError('Date filters apply only to the business ledger')
+    for bound in (start, end):
+        if bound is not None:
+            if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', bound):
+                raise ValueError('Ledger dates must use YYYY-MM-DD')
+            try:
+                date.fromisoformat(bound)
+            except ValueError as err:
+                raise ValueError('Ledger dates must be valid calendar dates') from err
+    if start is not None and end is not None and start > end:
+        raise ValueError('Ledger start date must not be after end date')
+    return {'date_range': {'start': start, 'end': end}} if start is not None or end is not None else {}
+
+
+def analyze(db, kind, start=None, end=None):
+    coverage = report_range(kind, start, end)
     # Trade groups include the exact user-recorded account label. Blank account
     # is an unassigned group (not a claim that those rows came from one account).
     trade = kind == 'trade'
     trades = {}
     groups, days, categories = {}, {}, {}
-    query = ("SELECT kind,occurrence,body FROM entries WHERE kind = 'trade' ORDER BY occurrence,id" if trade
-             else "SELECT kind,occurrence,body FROM entries WHERE kind IN ('expense','income') ORDER BY occurrence,id")
+    query = ("SELECT kind,occurrence,body FROM entries WHERE kind = 'trade'" if trade
+             else "SELECT kind,occurrence,body FROM entries WHERE kind IN ('expense','income')")
+    args = []
+    if start is not None:
+        query += ' AND occurrence >= ?'
+        args.append(start)
+    if end is not None:
+        query += ' AND occurrence <= ?'
+        args.append(end)
+    query += ' ORDER BY occurrence,id'
     with localcontext() as context:
         context.prec = 64
-        for row in db.execute(query):
+        for row in db.execute(query, args):
             entry_kind = row['kind']
             body = normalize(entry_kind, json.loads(row['body'], object_pairs_hook=reject_json_keys))
             when = occurrence(entry_kind, body)
@@ -89,7 +116,7 @@ def analyze(db, kind):
                 return dict(count=count, income=decimal_string(income), expenses=decimal_string(expenses),
                             net=decimal_string(income - expenses))
 
-            return dict(version=1, mode='ledger',
+            return dict(version=1, mode='ledger', **coverage,
                         totals=[dict(currency=c, **tally(b)) for c, b in sorted(groups.items())],
                         by_date=[dict(currency=c, label=d, **tally(b)) for (c, d), b in sorted(days.items())],
                         by_category=[dict(currency=c, label=k, **tally(b)) for (c, k), b in sorted(categories.items())])
@@ -110,20 +137,21 @@ def analyze(db, kind):
         return dict(version=1, mode='trade', groups=results)
 
 
-def read_report(root, account, workspace, kind):
+def read_report(root, account, workspace, kind, start=None, end=None):
     """Open the same scope in SQLite read-only mode; empty reports create nothing."""
     import sqlite3
     from ledger_store import ID, VERSION, digest, transaction
 
     if not root.is_absolute() or not ID.fullmatch(account) or not ID.fullmatch(workspace):
         raise ValueError('A trusted absolute data root, account ID and workspace ID are required')
+    coverage = report_range(kind, start, end)
     scope = digest(['fundedflow-local-v1', account, workspace])
     location = root.resolve() / ('ledger-' + scope + '.sqlite3')
     if location.is_symlink():
         raise ValueError('Refusing a symbolic-link ledger database')
     if not location.exists():
         return (dict(version=1, mode='trade', groups=[]) if kind == 'trade'
-                else dict(version=1, mode='ledger', totals=[], by_date=[], by_category=[]))
+                else dict(version=1, mode='ledger', **coverage, totals=[], by_date=[], by_category=[]))
     if not location.is_file():
         raise ValueError('Expected a regular local ledger database')
     db = sqlite3.connect(location.as_uri() + '?mode=ro', uri=True, timeout=10, isolation_level=None)
@@ -135,6 +163,6 @@ def read_report(root, account, workspace, kind):
             row = db.execute("SELECT value FROM scope WHERE name='identity'").fetchone()
             if row is None or row[0] != scope:
                 raise ValueError('Ledger scope does not match this account and workspace')
-            return analyze(db, kind)
+            return analyze(db, kind, start, end)
     finally:
         db.close()

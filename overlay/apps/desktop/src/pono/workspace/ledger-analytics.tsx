@@ -7,23 +7,25 @@ type Trade = {
   win_rate: string; gross_pnl: string; fees: string; net_pnl: string; gross_expectancy: string; net_expectancy: string
   profit_factor: string | null; max_drawdown: string; equity_point_count: number; equity: [string, string, string][]
 }
+type DateRange = { start?: string; end?: string }
+type ReportRange = { start: string | null; end: string | null }
 type Result = { mode: 'trade'; groups: Trade[] } |
-  { mode: 'ledger'; totals: Totals[]; by_date: Totals[]; by_category: Totals[] }
+  { mode: 'ledger'; totals: Totals[]; by_date: Totals[]; by_category: Totals[]; date_range?: ReportRange }
 type Scope = { available: boolean; mode: 'local' | 'member'; generation: number }
 type Bridge = {
   ponoStoreScope?: () => Promise<Scope>
   onPonoStoreScopeChanged?: (listener: () => void) => (() => void)
-  ponoStoreAnalytics?: (args: { scopeGeneration: number; kind: Kind }) =>
+  ponoStoreAnalytics?: (args: { scopeGeneration: number; kind: Kind } & DateRange) =>
     Promise<{ ok: true; result: Result } | { ok: false; error: { message: string } }>
 }
 const action = 'pono-workbench-action'
 
-function TotalsTable({ rows, name }: { rows: Totals[]; name: string }) {
+function TotalsTable({ rows, name, totalLabel = 'All dates' }: { rows: Totals[]; name: string; totalLabel?: string }) {
   return <div className="pono-workbench-table-wrap"><table className="pono-workbench-table">
     <caption>{name}</caption>
     <thead><tr><th>Group</th><th>Currency</th><th>Records</th><th>Income</th><th>Expenses</th><th>Net</th></tr></thead>
     <tbody>{rows.map(row => <tr key={JSON.stringify([row.currency, row.label])}>
-      <td>{row.label ?? 'All dates'}</td><td>{row.currency}</td><td>{row.count}</td><td>{row.income}</td>
+      <td>{row.label ?? totalLabel}</td><td>{row.currency}</td><td>{row.count}</td><td>{row.income}</td>
       <td>{row.expenses}</td><td>{row.net}</td>
     </tr>)}</tbody>
   </table></div>
@@ -34,6 +36,8 @@ export function LedgerAnalytics() {
   const [scope, setScope] = useState<Scope | null>(null)
   const [result, setResult] = useState<Result | null>(null)
   const [group, setGroup] = useState(0)
+  const [start, setStart] = useState('')
+  const [end, setEnd] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const epoch = useRef(0)
@@ -57,7 +61,8 @@ export function LedgerAnalytics() {
     const generation = ++epoch.current
     setResult(null); setGroup(0); setBusy(true); setMessage('')
     try {
-      const response = await bridge.ponoStoreAnalytics({ kind, scopeGeneration: scope.generation })
+      const range = kind === 'expenses' ? { ...(start ? { start } : {}), ...(end ? { end } : {}) } : {}
+      const response = await bridge.ponoStoreAnalytics({ kind, scopeGeneration: scope.generation, ...range })
       if (generation !== epoch.current) return
       if (response.ok) setResult(response.result)
       else setMessage(response.error.message)
@@ -68,6 +73,10 @@ export function LedgerAnalytics() {
     }
   }
   const trade = result?.mode === 'trade' ? result.groups[group] : null
+  const range = result?.mode === 'ledger' ? result.date_range : undefined
+  const coverage = !range ? 'All dates' : range.start && range.end ? `${range.start} through ${range.end}`
+    : range.start ? `On or after ${range.start}` : `On or before ${range.end}`
+  const reversed = Boolean(start && end && start > end)
   return <section className="pono-workbench-card" aria-label="Local journal and ledger analytics">
     <h3>Local analytics</h3>
     <p>Read-only reports from the selected local workspace. No model or upload. Past results do not predict future performance.</p>
@@ -79,9 +88,16 @@ export function LedgerAnalytics() {
         <div className="pono-workbench-actions">
           <button type="button" className={action} disabled={busy || !scope?.available}
             onClick={() => { void run('journal') }}>Analyze closed trades</button>
-          <button type="button" className={action} disabled={busy || !scope?.available}
-            onClick={() => { void run('expenses') }}>Analyze business ledger</button>
         </div>
+        <fieldset disabled={busy || !scope?.available}>
+          <legend>Business ledger date range (optional)</legend>
+          <label>Start date <input type="date" value={start} onChange={event => setStart(event.target.value)} /></label>
+          <label>End date <input type="date" value={end} onChange={event => setEnd(event.target.value)} /></label>
+          <p>Dates are inclusive. Leave both blank to try all dates. For large reports, choose a shorter range.</p>
+          {reversed && <p role="alert">Start date must not be after end date.</p>}
+          <button type="button" className={action} disabled={busy || !scope?.available || reversed}
+            onClick={() => { void run('expenses') }}>Analyze business ledger</button>
+        </fieldset>
       </>}
     {busy && <p role="status">Calculating from local records…</p>}
     {message && <p role="alert">{message}</p>}
@@ -113,12 +129,14 @@ export function LedgerAnalytics() {
         </table></div>
       </details>
     </> : <p>No closed trades in this workspace.</p>)}
-    {result?.mode === 'ledger' && (result.totals.length ? <>
+    {result?.mode === 'ledger' && <>
       <h4>Business ledger report</h4>
-      <p>Stored dates and categories. Currencies are not converted or combined. Trade P/L is separate.</p>
-      <TotalsTable name="Totals by currency" rows={result.totals} />
+      <p>Report coverage: {coverage}. Currencies are not converted or combined. Trade P/L is separate.</p>
+      {result.totals.length ? <>
+      <TotalsTable name="Totals by currency" rows={result.totals} totalLabel={coverage} />
       <details><summary>By category</summary><TotalsTable name="Totals by category" rows={result.by_category} /></details>
       <details><summary>By date</summary><TotalsTable name="Totals by date" rows={result.by_date} /></details>
-    </> : <p>No income or expenses in this workspace.</p>)}
+      </> : <p>No income or expenses in this date range.</p>}
+    </>}
   </section>
 }

@@ -178,7 +178,8 @@ module.exports = {
       filter: [
         'SKILL.md', 'scripts/catalog.json', 'scripts/catalog.py', 'scripts/tradier_market.py',
         'scripts/tradier_market_requirements.txt', 'scripts/tradovate_positions.py',
-        'scripts/topstepx_positions.py', 'scripts/TOPSTEPX-SETUP.md'
+        'scripts/topstepx_positions.py', 'scripts/TOPSTEPX-SETUP.md',
+        'scripts/tradestation_positions.py', 'scripts/TRADESTATION-SETUP.md'
       ]
     },
     {

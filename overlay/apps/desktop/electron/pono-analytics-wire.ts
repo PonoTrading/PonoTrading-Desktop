@@ -3,6 +3,11 @@ type EquityPoint = [utcClose: string, netEquity: string, realizedDrawdown: strin
 type TradeGroup = Row & { equity: EquityPoint[] }
 const decimal = /^-?\d{1,64}(?:\.\d{1,8})?$/
 const date = /^\d{4}-\d{2}-\d{2}$/
+export function ledgerDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !date.test(value) || value.startsWith('0000-')) return false
+  const ms = Date.parse(value + 'T00:00:00Z')
+  return Number.isFinite(ms) && new Date(ms).toISOString().startsWith(value + 'T')
+}
 const stamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+00:00$/
 const count = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
 const numberString = (v: unknown): v is string => typeof v === 'string' && decimal.test(v)
@@ -36,6 +41,14 @@ export function analyticsWire(kind: string, result: Row): Row | null {
   }
   if (result.mode !== 'ledger') return null
   const output: Row = { version: 1, mode: 'ledger' }
+  if (Object.hasOwn(result, 'date_range')) {
+    const range = result.date_range
+    if (!object(range)) return null
+    const { start, end } = range
+    if ((start !== null && !ledgerDate(start)) || (end !== null && !ledgerDate(end)) ||
+        (start === null && end === null) || (typeof start === 'string' && typeof end === 'string' && start > end)) return null
+    output.date_range = { start, end }
+  }
   for (const key of ['totals', 'by_date', 'by_category']) {
     const list = result[key]
     if (!Array.isArray(list) || list.length > 1000) return null

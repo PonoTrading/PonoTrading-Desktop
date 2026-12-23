@@ -39,6 +39,14 @@ test('native scoped analytics reads actual CLI output and rejects stale or cross
     const call = (method: string, args = {}, sender = owner) =>
       handlers.get('hermes:pono-store:' + method)!(sender, { kind: 'journal', scopeGeneration: scope(), ...args })
     assert.equal((await call('analytics', { path: work })).error.code, 'invalid-options')
+    assert.equal((await call('analytics', { start: '2026-01-05' })).error.code, 'invalid-options')
+    for (const invalid of [{ start: '2026-02-30' }, { end: null }, { start: '2026-02-02', end: '2026-02-01' }]) {
+      assert.equal((await call('analytics', { kind: 'expenses', ...invalid })).error.code, 'invalid-options')
+    }
+    const range = await call('analytics', { kind: 'expenses', start: '2026-01-04', end: '2026-01-04' })
+    assert.equal(range.ok, true, JSON.stringify(range))
+    assert.deepEqual(range.result.date_range, { start: '2026-01-04', end: '2026-01-04' })
+    assert.deepEqual(range.result.totals, [])
     assert.equal((await call('analytics', {}, { ...owner, senderFrame: { url } })).error.code, 'not-allowed')
     assert.equal((await call('analytics', { scopeGeneration: scope() + 1 })).error.code, 'scope-changed')
     assert.equal((await call('create', { record: {

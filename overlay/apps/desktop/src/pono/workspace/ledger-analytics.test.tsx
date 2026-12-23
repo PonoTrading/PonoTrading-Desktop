@@ -29,3 +29,25 @@ it('runs only on an explicit click and clears an in-flight result on scope chang
   expect(screen.queryByText('No closed trades in this workspace.')).toBeNull()
   expect((screen.getByRole('button', { name: 'Analyze business ledger' }) as HTMLButtonElement).disabled).toBe(true)
 })
+
+it('applies inclusive business dates only to the ledger and labels exact coverage', async () => {
+  const run = vi.fn(async () => ({
+    ok: true, result: {
+      mode: 'ledger', date_range: { start: '2026-01-01', end: '2026-01-31' },
+      totals: [{ currency: 'USD', count: 1, income: '1.23', expenses: '0', net: '1.23' }],
+      by_date: [], by_category: []
+    }
+  }))
+  vi.stubGlobal('hermesDesktop', {
+    ponoStoreScope: async () => ({ available: true, mode: 'local', generation: 2 }),
+    onPonoStoreScopeChanged: () => () => {}, ponoStoreAnalytics: run
+  })
+  render(<LedgerAnalytics />)
+  await screen.findByText('Local profile workspace')
+  fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-01-01' } })
+  fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-01-31' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Analyze business ledger' }))
+  expect(run).toHaveBeenCalledWith({ kind: 'expenses', scopeGeneration: 2, start: '2026-01-01', end: '2026-01-31' })
+  await screen.findByText(/Report coverage: 2026-01-01 through 2026-01-31/)
+  expect(screen.queryByText('All dates')).toBeNull()
+})

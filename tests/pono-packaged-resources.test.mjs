@@ -57,7 +57,8 @@ const required = {
   'pono-connectors': [
     'SKILL.md', 'scripts/catalog.json', 'scripts/catalog.py',
     'scripts/tradier_market.py', 'scripts/tradier_market_requirements.txt', 'scripts/tradovate_positions.py',
-        'scripts/topstepx_positions.py', 'scripts/TOPSTEPX-SETUP.md'
+        'scripts/topstepx_positions.py', 'scripts/TOPSTEPX-SETUP.md',
+        'scripts/tradestation_positions.py', 'scripts/TRADESTATION-SETUP.md'
   ],
   'pono-ledger-transfer': ['SKILL.md', 'scripts/receipt.py']
 }
@@ -120,7 +121,7 @@ test('lookups succeed from a resources-only staging directory', () => {
     assert.equal(broker.id, 'tradingview')
     // Parse only; no SDK import, env files, secrets or network in package tests.
     const scripts = path.join(resourceRoot, 'pono-connectors', 'scripts')
-    const adapterNames = ['tradier_market.py', 'tradovate_positions.py', 'topstepx_positions.py']
+    const adapterNames = ['tradier_market.py', 'tradovate_positions.py', 'topstepx_positions.py', 'tradestation_positions.py']
     const validation = spawnSync(python, ['-B', '-I', '-c',
       'import pathlib, sys; [compile(pathlib.Path(p).read_bytes(), p, "exec") for p in sys.argv[1:]]',
       ...adapterNames.map(name => path.join(scripts, name))],

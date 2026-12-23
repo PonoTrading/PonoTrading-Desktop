@@ -11,3 +11,9 @@ NinjaTrader documents the [Trades report columns and scale-out behavior](https:/
 - Local provenance retains the file-byte fingerprint, row position, mapping settings, supplied stable ID, original timestamps and reported fee/profit fields in the local database, not the source path or an uploaded copy of the file. The regular export contains the provider display label and stable key, not the full detailed provenance; keep the original report for audit.
 
 Unsupported layouts can still be mapped explicitly through the existing normalized CSV format. No NinjaTrader account connection, live endpoint, AI inference, Pono server or third-party upload is involved.
+
+## Clean distribution acceptance
+
+Before advertising a Windows installer as ready for this workflow, test the actual packaged app in an isolated profile with only the runtime the installer supplies. In bundled/store builds verify that the local journal child resolves the packaged Python and its site-packages, including `tzdata` for the pinned Windows runtime. A development virtual environment passing the same tests is not proof of a clean install.
+
+Use fictional Currency-report rows only: two separately closed scale-out segments with ordinary New York timestamps and no custom ID column must preview as unmapped, refuse commit and leave the journal unchanged. In a separate synthetic copy, give each segment a distinct stable test ID, commit, restart the process, and import an overlapping report with a changed Trade number. Confirm the two records and exact totals are retained, one overlap is counted as a duplicate, and the file fingerprint is recorded. Verify repeated DST local times are rejected without explicit offsets and the two explicit-offset versions resolve to their different UTC instants. Do not generate IDs from the row positions in a member's original report.

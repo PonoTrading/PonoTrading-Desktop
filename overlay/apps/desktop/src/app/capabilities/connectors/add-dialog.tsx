@@ -29,6 +29,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
   const [raw, setRaw] = useState(false)
   const [saving, setSaving] = useState(false)
   const [authReviewed, setAuthReviewed] = useState(false)
+  const tradeStationHostedDraft = initialDraft?.name === 'pono-tradestation-mcp'
   const ibkrDraft = initialDraft?.name === 'pono-ibkr'
 
   const name = draft.name.trim()
@@ -117,6 +118,13 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
                   ' TopstepX requires separate paid API access. Start on your personal device; Topstep allows private-server read-only analytics but prohibits sending orders from a remote server. This adapter only reads positions.'}
                 {adapterScript && ` Enter the absolute path to Python in your own MCP SDK environment, then the absolute path to ${adapterScript} as the sole argument. Create the Python environment and install the optional SDK separately before saving.`}
                 {' Use environment-variable passthrough for any provider credentials, not pasted secret values.'}
+              </p>
+            )}
+            {tradeStationHostedDraft && (
+              <p>
+                TradeStation publishes this hosted OAuth endpoint. Confirm your existing MCP access in TradeStation HUB.
+                Hermes compatibility is unverified. Saving may start the normal connection probe; review all provider
+                permissions before authorizing.
               </p>
             )}
             {ibkrDraft && (
