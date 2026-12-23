@@ -1,10 +1,13 @@
 import json
+import hashlib
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
 
 CLI = Path(__file__).resolve().parents[2] / "skills/finance/pono-ledger-transfer/scripts/receipt.py"
 
@@ -14,6 +17,39 @@ def invoke(*args):
 
 
 class TransferReceipt(unittest.TestCase):
+    def test_windows_cross_kind_ctime_and_same_kind_change_guards(self):
+        sys.path.insert(0, str(CLI.parent))
+        self.addCleanup(sys.path.pop, 0)
+        import receipt
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "synthetic.csv"
+            content = b"a,b\r\n1,2\r\n"
+            file.write_bytes(content)
+            path_identity = (1, 7, len(content), 11, 20)
+            fd_identity = (1, 7, len(content), 11, 11)
+            snapshots = [path_identity, fd_identity, path_identity, fd_identity, path_identity]
+            def adapter(name):
+                return SimpleNamespace(name=name, open=receipt.os.open, fdopen=receipt.os.fdopen,
+                    fstat=receipt.os.fstat, O_RDONLY=receipt.os.O_RDONLY,
+                    O_NONBLOCK=getattr(receipt.os, "O_NONBLOCK", 0),
+                    O_BINARY=getattr(receipt.os, "O_BINARY", 0))
+            with patch.object(receipt, "os", adapter("nt")), patch.object(receipt, "_identity", side_effect=snapshots):
+                result = receipt.inspect_csv(file)
+            self.assertEqual(result["sha256"], hashlib.sha256(content).hexdigest())
+            for index in (2, 3, 4):
+                for field in range(5):
+                    with self.subTest(snapshot=index, field=field):
+                        changed = snapshots.copy()
+                        value = list(changed[index])
+                        value[field] += 1
+                        changed[index] = tuple(value)
+                        with patch.object(receipt, "os", adapter("nt")), patch.object(receipt, "_identity", side_effect=changed):
+                            with self.assertRaisesRegex(ValueError, "File changed"):
+                                receipt.inspect_csv(file)
+            with patch.object(receipt, "os", adapter("posix")), patch.object(receipt, "_identity", side_effect=snapshots):
+                with self.assertRaisesRegex(ValueError, "File changed"):
+                    receipt.inspect_csv(file)
+
     def test_copy_roundtrip_and_mismatch(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

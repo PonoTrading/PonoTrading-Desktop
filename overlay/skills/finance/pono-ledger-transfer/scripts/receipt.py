@@ -15,12 +15,19 @@ def _identity(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
+def _same_open_file(path_identity, fd_identity):
+    # Windows stat(path) and fstat(fd) can use different ctime sources.
+    # Only cross-kind comparisons exclude ctime, never same-kind snapshots.
+    return path_identity[:4] == fd_identity[:4] if os.name == "nt" else path_identity == fd_identity
+
+
 def inspect_csv(file: Path, expected=None):
     if expected is not None and not re.fullmatch(r"[A-Fa-f0-9]{64}", expected):
         raise ValueError("Expected fingerprint must be 64 hex characters.")
     if file.suffix.casefold() != ".csv":
         raise ValueError("Select one exported CSV file.")
-    if not file.is_file():
+    path_initial = file.stat()
+    if not stat.S_ISREG(path_initial.st_mode):
         raise ValueError("The selected CSV is not an available regular file.")
     digest = hashlib.sha256()
     total = 0
@@ -30,11 +37,15 @@ def inspect_csv(file: Path, expected=None):
         initial = os.fstat(stream.fileno())
         if not stat.S_ISREG(initial.st_mode):
             raise ValueError("The selected CSV is not an available regular file.")
+        path_before = _identity(path_initial)
+        opened = _identity(initial)
+        if not _same_open_file(path_before, opened) or _identity(file.stat()) != path_before:
+            raise ValueError("File changed before receipt. Retry with a stable local copy.")
         while chunk := stream.read(1024 * 1024):
             total += len(chunk)
             digest.update(chunk)
-        if (_identity(initial) != _identity(os.fstat(stream.fileno()))
-                or _identity(initial) != _identity(file.stat()) or total != initial.st_size):
+        if (opened != _identity(os.fstat(stream.fileno()))
+                or path_before != _identity(file.stat()) or total != initial.st_size):
             raise ValueError("File changed during receipt. Retry with a stable local copy.")
     value = digest.hexdigest()
     result = {"bytes": total, "sha256": value}
