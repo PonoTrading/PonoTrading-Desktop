@@ -298,6 +298,23 @@ export const connectorSetupData = [
     }
   },
   {
+    "id": "coinbase-mcp",
+    "name": "Coinbase Hosted MCP",
+    "kind": "official_remote_mcp",
+    "docs": "https://docs.cdp.coinbase.com/ai-agents/coinbase-for-agents/coinbase-mcp",
+    "endpoint": "https://agents.coinbase.com/mcp",
+    "setup": "Official OAuth MCP. Coinbase lists Hermes, but approval of this Pono fork is unverified. It may expose reads, orders, portfolio transfers and paid x402 data subject to Coinbase permissions.",
+    "wizard": {
+      "kind": "remote_custom_connector",
+      "requires": [
+        "Existing eligible Coinbase account and approved client",
+        "Review trading, portfolio transfers and paid-data permissions; no spend or trade is authorized by setup alone"
+      ],
+      "connection_requires_user_approval": true
+    },
+    "state": "setup_guide_only"
+  },
+  {
     "id": "coinbase",
     "name": "Coinbase Advanced",
     "kind": "official_api",
@@ -312,6 +329,23 @@ export const connectorSetupData = [
       ],
       "connection_requires_user_approval": true
     }
+  },
+  {
+    "id": "kraken-mcp",
+    "name": "Kraken Market Data MCP",
+    "kind": "official_local_mcp",
+    "docs": "https://docs.kraken.com/home/mcp",
+    "setup": "Official local Kraken MCP with only the public market scope. No credentials, feedback, live trades or futures toolset in this draft. Public does not mean redistributable.",
+    "wizard": {
+      "kind": "local_stdio",
+      "requires": [
+        "Install the official kraken-mcp binary yourself",
+        "Select the executable's absolute local path",
+        "Public exchange data is not a CME or futures feed"
+      ],
+      "connection_requires_user_approval": true
+    },
+    "state": "setup_guide_only"
   },
   {
     "id": "kraken",
@@ -332,7 +366,7 @@ export const connectorSetupData = [
 ] as const
 
 export function connectorSetupPreset(id: string | null) {
-  if (id !== 'ibkr' && id !== 'webull' && id !== 'alpaca' && id !== 'tastytrade' && id !== 'tradier' && id !== 'tradovate' && id !== 'topstepx' && id !== 'tradestation' && id !== 'tradestation-mcp' && id !== 'robinhood') return null
+  if (id !== 'ibkr' && id !== 'webull' && id !== 'alpaca' && id !== 'tastytrade' && id !== 'tradier' && id !== 'tradovate' && id !== 'topstepx' && id !== 'tradestation' && id !== 'tradestation-mcp' && id !== 'robinhood' && id !== 'coinbase-mcp' && id !== 'kraken-mcp') return null
   return connectorSetupData.find(provider => provider.id === id) ?? null
 }
 
@@ -343,6 +377,10 @@ export function connectorSetupRoute(id: string) {
 export function connectorSetupDraft(id: string | null) {
   const provider = connectorSetupPreset(id)
   if (!provider) return undefined
+  if (provider.id === 'kraken-mcp') {
+    return { name: 'pono-kraken-mcp', transport: 'stdio' as const, command: '',
+      args: [{ id: -1, value: '-s' }, { id: -2, value: 'market' }] }
+  }
   if (provider.id === 'ibkr') {
     return { name: `pono-${provider.id}`, url: provider.endpoint, transport: 'http' } as const
   }
@@ -404,4 +442,11 @@ export function ponoLocalAdapterReady(command: string, args: readonly string[], 
   const argument = args.length === 1 ? localPath(args[0] ?? '') : null
   return !!executable && /^python(?:3(?:\.[0-9]+)?)?(?:\.exe)?$/i.test(executable) &&
     (argument?.endsWith(`/${script}`) ?? false)
+}
+
+
+export function krakenMarketDraftReady(command: string, args: readonly string[]) {
+  const basename = localPath(command)?.split('/').pop()
+  return (basename === 'kraken-mcp' || basename === 'kraken-mcp.exe') &&
+    args.length === 2 && args[0] === '-s' && args[1] === 'market'
 }

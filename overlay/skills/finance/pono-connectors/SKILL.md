@@ -155,3 +155,20 @@ registration are unverified. Review permissions before explicit Save. Robinhood
 describes broad read access across accounts, including numbers, positions,
 balances and transactions. Once authorized, the connector can place, modify, or cancel orders
 in the dedicated Agentic account without per-trade confirmation. This setup never creates or funds that account or sends an order.
+
+## Kraken and Coinbase official MCPs
+
+[Kraken's official local MCP](https://docs.kraken.com/home/mcp) is an optional
+user-installed executable. Select your existing absolute `kraken-mcp` path
+in Configure; the preset runs only `-s market`, no credential passthrough,
+paper, feedback, futures toolset, trading or installation by Pono. The
+[MIT software license](https://github.com/krakenfx/kraken-cli) does not grant
+market-data redistribution rights. This is not a CME data feed.
+
+[Coinbase's official hosted MCP](https://docs.cdp.coinbase.com/ai-agents/coinbase-for-agents/coinbase-mcp)
+uses OAuth at `https://agents.coinbase.com/mcp`. Coinbase lists Hermes, but
+client registration still requires Coinbase allowlisting; this Pono fork
+is unverified. Review the Coinbase account, trading, portfolio transfer, and
+paid x402 data permissions before saving or authorizing. Preparing the draft
+does not create an account, connect it, spend funds, or trade. These are
+separate from the existing Kraken and Coinbase Advanced API guides.

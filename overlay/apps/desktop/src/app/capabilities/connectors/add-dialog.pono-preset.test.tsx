@@ -90,14 +90,15 @@ it.each([
 
 it.each([
   ['ibkr', 'https://api.ibkr.com/v1/api/mcp-public'],
-  ['robinhood', 'https://agent.robinhood.com/mcp/trading']
+  ['robinhood', 'https://agent.robinhood.com/mcp/trading'],
+  ['coinbase-mcp', 'https://agents.coinbase.com/mcp']
 ])('keeps the %s hosted draft inert until auth is reviewed and Save is clicked', (id, url) => {
   const addServerEntry = vi.fn().mockResolvedValue(false)
   const controller = { servers: {}, addServerEntry } as unknown as AddServerDialogProps['controller']
   render(<AddServerDialog controller={controller} initialDraft={connectorSetupDraft(id)} onOpenChange={vi.fn()} open profile="local" />)
   const save = screen.getByRole('button', { name: 'Save' })
-  expect(screen.getByText(`${url} ${id === 'robinhood' ? 'oauth' : 'none'}`)).toBeTruthy()
-  expect(screen.getByText(/compatibility.*(?:are not verified|not\s+verified)/)).toBeTruthy()
+  expect(screen.getByText(`${url} ${id === 'ibkr' ? 'none' : 'oauth'}`)).toBeTruthy()
+  expect(screen.getByText(/(?:compatibility.*(?:are not verified|not\s+verified)|Pono client allowlisting is unverified)/)).toBeTruthy()
   if (!(save instanceof HTMLButtonElement)) throw new Error('Expected Save button')
   expect(save.disabled).toBe(true)
   fireEvent.click(save)
@@ -106,5 +107,5 @@ it.each([
   expect(save.disabled).toBe(false)
   expect(addServerEntry).not.toHaveBeenCalled()
   fireEvent.click(save)
-  expect(addServerEntry).toHaveBeenCalledExactlyOnceWith(`pono-${id}`, { url, ...(id === 'robinhood' ? { auth: 'oauth' } : {}) })
+  expect(addServerEntry).toHaveBeenCalledExactlyOnceWith(`pono-${id}`, { url, ...(id === 'ibkr' ? {} : { auth: 'oauth' }) })
 })

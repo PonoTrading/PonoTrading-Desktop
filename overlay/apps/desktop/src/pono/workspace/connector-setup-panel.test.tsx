@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { connectorSetupDraft, connectorSetupRoute, tastytradeLocalEntryReady } from './connector-setup-data'
+import { connectorSetupDraft, connectorSetupRoute, krakenMarketDraftReady, tastytradeLocalEntryReady } from './connector-setup-data'
 import { ConnectorSetupPanel } from './connector-setup-panel'
 
 afterEach(() => {
@@ -41,6 +41,15 @@ describe('ConnectorSetupPanel', () => {
     expect(connectorSetupDraft('robinhood')).toEqual({
       name: 'pono-robinhood', url: 'https://agent.robinhood.com/mcp/trading', transport: 'http', auth: 'oauth'
     })
+    expect(connectorSetupDraft('coinbase-mcp')).toEqual({
+      name: 'pono-coinbase-mcp', url: 'https://agents.coinbase.com/mcp', transport: 'http', auth: 'oauth'
+    })
+    expect(connectorSetupDraft('kraken-mcp')).toMatchObject({
+      name: 'pono-kraken-mcp', command: '', transport: 'stdio', args: [{value:'-s'}, {value:'market'}]
+    })
+    expect(krakenMarketDraftReady('/opt/bin/kraken-mcp', ['-s', 'market'])).toBe(true)
+    expect(krakenMarketDraftReady('kraken-mcp', ['-s', 'market'])).toBe(false)
+    expect(krakenMarketDraftReady('/opt/bin/kraken-mcp', ['-s', 'market,trade'])).toBe(false)
     expect(connectorSetupRoute('__proto__')).toBeNull()
   })
 

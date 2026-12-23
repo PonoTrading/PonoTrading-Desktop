@@ -297,6 +297,23 @@
     }
   },
   {
+    "id": "coinbase-mcp",
+    "name": "Coinbase Hosted MCP",
+    "kind": "official_remote_mcp",
+    "docs": "https://docs.cdp.coinbase.com/ai-agents/coinbase-for-agents/coinbase-mcp",
+    "endpoint": "https://agents.coinbase.com/mcp",
+    "setup": "Official OAuth MCP. Coinbase lists Hermes, but approval of this Pono fork is unverified. It may expose reads, orders, portfolio transfers and paid x402 data subject to Coinbase permissions.",
+    "wizard": {
+      "kind": "remote_custom_connector",
+      "requires": [
+        "Existing eligible Coinbase account and approved client",
+        "Review trading, portfolio transfers and paid-data permissions; no spend or trade is authorized by setup alone"
+      ],
+      "connection_requires_user_approval": true
+    },
+    "state": "setup_guide_only"
+  },
+  {
     "id": "coinbase",
     "name": "Coinbase Advanced",
     "kind": "official_api",
@@ -311,6 +328,23 @@
       ],
       "connection_requires_user_approval": true
     }
+  },
+  {
+    "id": "kraken-mcp",
+    "name": "Kraken Market Data MCP",
+    "kind": "official_local_mcp",
+    "docs": "https://docs.kraken.com/home/mcp",
+    "setup": "Official local Kraken MCP with only the public market scope. No credentials, feedback, live trades or futures toolset in this draft. Public does not mean redistributable.",
+    "wizard": {
+      "kind": "local_stdio",
+      "requires": [
+        "Install the official kraken-mcp binary yourself",
+        "Select the executable's absolute local path",
+        "Public exchange data is not a CME or futures feed"
+      ],
+      "connection_requires_user_approval": true
+    },
+    "state": "setup_guide_only"
   },
   {
     "id": "kraken",

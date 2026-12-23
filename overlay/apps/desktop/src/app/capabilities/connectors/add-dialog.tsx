@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import type { ProfileScope } from '@/hermes'
 import { useI18n } from '@/i18n'
-import { ponoLocalAdapterReady, ponoLocalAdapterScript, tastytradeLocalEntryReady } from '@/pono/workspace/connector-setup-data'
+import { krakenMarketDraftReady, ponoLocalAdapterReady, ponoLocalAdapterScript, tastytradeLocalEntryReady } from '@/pono/workspace/connector-setup-data'
 import { notifyError } from '@/store/notifications'
 
 import { McpJsonEditor } from '../mcp/mcp-editor'
@@ -32,7 +32,9 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
   const tradeStationHostedDraft = initialDraft?.name === 'pono-tradestation-mcp'
   const ibkrDraft = initialDraft?.name === 'pono-ibkr'
   const robinhoodDraft = initialDraft?.name === 'pono-robinhood'
-  const reviewAuth = ibkrDraft || robinhoodDraft
+  const coinbaseDraft = initialDraft?.name === 'pono-coinbase-mcp'
+  const krakenDraft = initialDraft?.name === 'pono-kraken-mcp'
+  const reviewAuth = ibkrDraft || robinhoodDraft || coinbaseDraft
 
   const name = draft.name.trim()
   const nameTaken = name !== '' && name in controller.servers
@@ -43,7 +45,9 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
     !tastytradeLocalEntryReady(draft.args[0]?.value ?? '')
   const missingAdapter = adapterScript !== undefined &&
     (draft.transport !== 'stdio' || !ponoLocalAdapterReady(draft.command, draft.args.map(row => row.value), adapterScript))
-  const canSave = (!reviewAuth || authReviewed) && !missingAdapter && !saving && !nameTaken && !missingLocalEntry && isDraftComplete(draft) && !controller.profilePending
+  const missingKraken = krakenDraft &&
+    (draft.transport !== 'stdio' || !krakenMarketDraftReady(draft.command, draft.args.map(row => row.value)))
+  const canSave = !missingKraken && (!reviewAuth || authReviewed) && !missingAdapter && !saving && !nameTaken && !missingLocalEntry && isDraftComplete(draft) && !controller.profilePending
 
   const discardRawDraft = () => {
     if (controller.dirty) {
@@ -144,6 +148,18 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
                 Review permissions before approving access. Leave it unconfigured if unsure.
               </p>
             )}
+            {coinbaseDraft && (
+              <p>
+                Coinbase lists Hermes, but Pono client allowlisting is unverified. This MCP may expose account data,
+                trading, portfolio transfers and paid x402 data. Review Coinbase permissions before approving access.
+              </p>
+            )}
+            {krakenDraft && (
+              <p>
+                Enter the absolute path to your installed kraken-mcp executable. The default market scope is public
+                data only: no credentials, feedback, futures toolset or live trading. This app will not install it.
+              </p>
+            )}
             <AddServerForm draft={draft} nameTaken={nameTaken} onChange={next => {
               if (reviewAuth) setAuthReviewed(false)
               setDraft(next)
@@ -151,7 +167,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
             {reviewAuth && (
               <label>
                 <input type="checkbox" checked={authReviewed} onChange={event => setAuthReviewed(event.target.checked)} />
-                I checked {robinhoodDraft ? 'Robinhood' : 'IBKR'} authentication instructions and selected the appropriate option.
+                I checked {robinhoodDraft ? 'Robinhood' : coinbaseDraft ? 'Coinbase' : 'IBKR'} authentication instructions and selected the appropriate option.
               </label>
             )}
           </div>
@@ -164,7 +180,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
             </Button>
           ) : (
             <>
-              {!reviewAuth && (
+              {!reviewAuth && !krakenDraft && (
                 <Button onClick={openRaw} size="sm" variant="outline">
                   {copy.editJson}
                 </Button>
