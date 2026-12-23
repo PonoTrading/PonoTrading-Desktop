@@ -530,12 +530,19 @@ def main():
     parser.add_argument('--account-id', required=True)
     parser.add_argument('--workspace-id', required=True)
     actions = parser.add_subparsers(dest='command', required=True)
-    for action in ('list', 'analytics', 'create', 'update', 'delete', 'preview-import', 'import-csv', 'export-csv'):
+    for action in ('list', 'analytics', 'calendar', 'create', 'update', 'delete', 'preview-import', 'import-csv', 'export-csv'):
         p = actions.add_parser(action)
         p.add_argument('--kind', choices=KINDS, required=True)
         if action == 'analytics':
             p.add_argument('--start')
             p.add_argument('--end')
+        if action == 'calendar':
+            p.add_argument('--month', required=True)
+            p.add_argument('--basis', choices=('UTC', 'ET'), required=True)
+            p.add_argument('--day')
+            p.add_argument('--account-label')
+            p.add_argument('--currency')
+            p.add_argument('--offset', type=int, default=0)
         if action == 'list':
             p.add_argument('--limit', type=int, default=100)
             p.add_argument('--offset', type=int, default=0)
@@ -553,6 +560,11 @@ def main():
     try:
         # Validate entry JSON before touching storage.
         body = entry_stdin(a.kind) if a.command in ('create', 'update') else None
+        if a.command == 'calendar':
+            from ledger_analytics import read_report
+            print(stable(read_report(a.data_root, a.account_id, a.workspace_id, a.kind,
+                                     calendar=(a.month, a.basis, a.day, a.account_label, a.currency, a.offset))))
+            return
         if a.command == 'analytics':
             from ledger_analytics import read_report
             print(stable(read_report(a.data_root, a.account_id, a.workspace_id, a.kind, a.start, a.end)))

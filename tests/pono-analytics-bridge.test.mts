@@ -58,6 +58,18 @@ test('native scoped analytics reads actual CLI output and rejects stale or cross
     assert.equal(response.result.groups[0].net_pnl, '9.8')
     assert.equal(response.result.groups[0].profit_factor, null)
     assert.equal(response.result.groups[0].notes, undefined)
+    const calendar = { month: '2026-01', basis: 'UTC' }
+    const dates = await call('analytics', { calendar })
+    assert.equal(dates.ok, true, JSON.stringify(dates))
+    assert.equal(dates.result.groups[0].days[0].day, '2026-01-05')
+    assert.equal(dates.result.groups[0].days[0].net, '9.8')
+    const day = await call('analytics', { calendar: { ...calendar, day: '2026-01-05', account: 'Synthetic',
+      currency: 'USD', offset: 0 } })
+    assert.equal(day.ok, true)
+    assert.equal(day.result.trades[0].net, '9.8')
+    assert.equal(day.result.trades[0].account, undefined)
+    assert.equal((await call('analytics', { kind: 'expenses', calendar })).error.code, 'invalid-options')
+    assert.equal((await call('analytics', { calendar: { ...calendar, path: work } })).error.code, 'invalid-options')
     profile = { profile: 'other', profileGeneration: 1 }
     invalidate('profile')
     assert.deepEqual((await call('analytics')).result.groups, [])

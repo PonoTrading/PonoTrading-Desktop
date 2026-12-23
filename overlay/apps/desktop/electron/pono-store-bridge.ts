@@ -18,10 +18,10 @@ import {
   sameFile
 } from './pono-bars-bridge.ts'
 
-import { analyticsWire, ledgerDate } from './pono-analytics-wire.ts'
+import { analyticsWire, calendarArgs, calendarWire, ledgerDate } from './pono-analytics-wire.ts'
 
 type Kind = 'trade' | 'expense' | 'income'
-type Command = 'analytics' | 'list' | 'create' | 'update' | 'delete' | 'preview-import' | 'import-csv' | 'export-csv'
+type Command = 'calendar' | 'analytics' | 'list' | 'create' | 'update' | 'delete' | 'preview-import' | 'import-csv' | 'export-csv'
 type Identity = { key: string; signedIn: boolean; generation: number }
 type Profile = { profile: string; profileGeneration: number }
 type Mode = 'local' | 'member'
@@ -293,6 +293,18 @@ export function registerPonoStoreIpc(
     if (!scope || !scopeKey.test(scope.key)) return unavailable()
 
     const fields = ['--kind=' + kind]
+    let calendar: ReturnType<typeof calendarArgs> = null
+    if (command === 'calendar') {
+      calendar = calendarArgs(payload.calendar)
+      if (kind !== 'trade' || !calendar || Object.keys(payload).some(k => !['kind', 'scopeGeneration', 'calendar'].includes(k))) {
+        return fail('invalid-options', 'Choose a Journal month and its UTC or Eastern Time close-date basis.')
+      }
+      fields.push('--month=' + calendar.month, '--basis=' + calendar.basis)
+      if (calendar.day !== undefined) {
+        fields.push('--day=' + calendar.day, '--account-label=' + calendar.account,
+          '--currency=' + calendar.currency, '--offset=' + calendar.offset)
+      }
+    }
     if (command === 'analytics') {
       const { start, end } = payload
       if (kind === 'income' || Object.keys(payload).some(key => !['kind', 'scopeGeneration', 'start', 'end'].includes(key)) ||
@@ -409,6 +421,12 @@ export function registerPonoStoreIpc(
           if (nt8 && /stable trade ID/i.test(rawError)) {
             return fail('invalid-record', 'Use a distinct stable trade ID per closed segment within each account. Trade number is not a stable ID.')
           }
+          if (calendar && /Eastern Time zone data is unavailable/i.test(rawError)) {
+            return fail('calendar-zone', 'Eastern Time zone data is unavailable. Choose UTC or install Python tzdata.')
+          }
+          if (calendar && /too many analytics groups/i.test(rawError)) {
+            return fail('calendar-limit', 'This month exceeds the 100 account/currency group limit. No partial report is shown.')
+          }
           const classified = classifyFailure(rawError)
           return nt8 && classified.error.code === 'invalid-record'
             ? fail('invalid-record', 'Check the NinjaTrader Trades columns, selected time and fee settings, and exact decimal cells.')
@@ -418,6 +436,10 @@ export function registerPonoStoreIpc(
       })
       if (!stillCurrent()) return stale()
       if (!result.ok) return result
+      if (calendar) {
+        const report = calendarWire(result.result, calendar)
+        return report ? { ok: true, result: report } : fail('invalid-output', 'Journal calendar result did not match your request.')
+      }
       const wire = sanitizeResult(command, kind, result.result)
       if (!wire.ok) return wire
       if (command === 'analytics' && kind === 'expense') {
@@ -500,7 +522,10 @@ export function registerPonoStoreIpc(
       event.sender.removeListener('destroyed', stop)
     }
   })
-  ipc.handle('hermes:pono-store:analytics', (event, raw) => execute(event, raw, 'analytics'))
+  ipc.handle('hermes:pono-store:analytics', (event, raw) => {
+    const payload = object(raw)
+    return execute(event, raw, payload && Object.hasOwn(payload, 'calendar') ? 'calendar' : 'analytics')
+  })
   ipc.handle('hermes:pono-store:list', (event, raw) => execute(event, raw, 'list'))
   ipc.handle('hermes:pono-store:create', (event, raw) => execute(event, raw, 'create'))
   ipc.handle('hermes:pono-store:update', (event, raw) => execute(event, raw, 'update'))

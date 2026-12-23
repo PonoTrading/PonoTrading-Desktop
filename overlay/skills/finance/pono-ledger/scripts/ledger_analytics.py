@@ -1,11 +1,12 @@
 """Deterministic analytics over the current scoped local ledger snapshot."""
 import json
-from datetime import date
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import re
 from collections import deque
 from decimal import Decimal, localcontext
 
-from ledger_store import decimal_string, normalize, occurrence, reject_json_keys
+from ledger_store import decimal_string, normalize, occurrence, reject_json_keys, string
 
 ZERO = Decimal(0)
 CAP = 1000
@@ -137,7 +138,94 @@ def analyze(db, kind, start=None, end=None):
         return dict(version=1, mode='trade', groups=results)
 
 
-def read_report(root, account, workspace, kind, start=None, end=None):
+CALENDAR_PAGE = 25
+
+
+def calendar_config(month, basis, day=None, account=None, currency=None, offset=0):
+    if not isinstance(month, str) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}', month):
+        raise ValueError('Journal calendar requires YYYY-MM')
+    start = date.fromisoformat(month + '-01')
+    if not 1900 <= start.year <= 9998:
+        raise ValueError('Journal calendar year must be between 1900 and 9998')
+    end = date(start.year + (start.month == 12), start.month % 12 + 1, 1)
+    if basis not in ('UTC', 'ET'):
+        raise ValueError('Journal calendar basis must be UTC or ET')
+    try:
+        zone = timezone.utc if basis == 'UTC' else ZoneInfo('America/New_York')
+    except ZoneInfoNotFoundError as err:
+        raise ValueError('Eastern Time zone data is unavailable; choose UTC or install Python tzdata') from err
+    if day is None:
+        if account is not None or currency is not None or offset != 0:
+            raise ValueError('Day details require a day, account label and currency')
+    else:
+        selected = date.fromisoformat(day)
+        if selected.isoformat() != day or not start <= selected < end:
+            raise ValueError('Choose a day in the requested month')
+        if (string(account, 'account label', 120, required=False) != account or
+                not isinstance(currency, str) or not re.fullmatch(r'[A-Z]{3}', currency)):
+            raise ValueError('Day details require the exact account label and currency')
+        if not 0 <= offset <= 2_147_483_647:
+            raise ValueError('Invalid day page')
+        start, end = selected, selected + timedelta(days=1)
+    return start, end, zone
+
+
+def analyze_calendar(db, month, basis, day, account, currency, offset, window):
+    start, end, zone = window
+    def utc_boundary(label):
+        return datetime.combine(label, time.min, zone).astimezone(timezone.utc).isoformat(timespec='microseconds')
+
+    summary, details = {}, []
+    detail_total = 0
+    def tally(bucket, gross, fees):
+        bucket[0] += 1
+        bucket[1] += gross
+        bucket[2] += fees
+
+    def totals(bucket):
+        n, gross, fees = bucket
+        return dict(count=n, gross=decimal_string(gross), fees=decimal_string(fees), net=decimal_string(gross-fees))
+
+    def bucket():
+        return [0, ZERO, ZERO]
+
+    selected_total = bucket()
+    rows = () if db is None else db.execute(
+        "SELECT occurrence,body FROM entries WHERE kind='trade' AND occurrence>=? AND occurrence<? ORDER BY occurrence,id",
+        (utc_boundary(start), utc_boundary(end)))
+    with localcontext() as ctx:
+        ctx.prec = 64
+        for row in rows:
+            raw = normalize('trade', json.loads(row['body'], object_pairs_hook=reject_json_keys))
+            when = raw['timestamp']
+            if when != row['occurrence']:
+                raise ValueError('Local journal has a mismatched realized timestamp')
+            label = datetime.fromisoformat(when).astimezone(zone).date().isoformat()
+            key = (raw['account'], raw['currency'])
+            gross, fees = Decimal(raw['gross_pnl']), Decimal(raw['fees'])
+            if day is not None:
+                if key != (account, currency):
+                    continue
+                tally(selected_total, gross, fees)
+                if offset <= detail_total < offset + CALENDAR_PAGE:
+                    details.append(dict(timestamp=when, symbol=raw['symbol'], side=raw['side'], quantity=raw['quantity'],
+                                        gross=raw['gross_pnl'], fees=raw['fees'], net=decimal_string(gross-fees), notes=raw['notes']))
+                detail_total += 1
+            else:
+                month_bucket, days = checked_bucket(summary, key, lambda: (bucket(), {}), 100)
+                tally(month_bucket, gross, fees)
+                tally(days.setdefault(label, bucket()), gross, fees)
+        result = dict(version=1, mode='journal-calendar', month=month, basis=basis)
+        if day is not None:
+            return dict(result, day=day, account=account, currency=currency, offset=offset,
+                        totals=totals(selected_total), trades=details, has_more=offset+len(details)<detail_total)
+        return dict(result, groups=[
+            dict(account=a, currency=c, totals=totals(total),
+                 days=[dict(day=d, **totals(b)) for d, b in sorted(days.items())])
+            for (a, c), (total, days) in sorted(summary.items())])
+
+
+def read_report(root, account, workspace, kind, start=None, end=None, calendar=None):
     """Open the same scope in SQLite read-only mode; empty reports create nothing."""
     import sqlite3
     from ledger_store import ID, VERSION, digest, transaction
@@ -145,11 +233,20 @@ def read_report(root, account, workspace, kind, start=None, end=None):
     if not root.is_absolute() or not ID.fullmatch(account) or not ID.fullmatch(workspace):
         raise ValueError('A trusted absolute data root, account ID and workspace ID are required')
     coverage = report_range(kind, start, end)
+    if calendar is not None:
+        if kind != 'trade':
+            raise ValueError('Journal calendar is for closed trades only')
+        window = calendar_config(*calendar)
+        report = lambda db: analyze_calendar(db, *calendar, window)
+    else:
+        report = lambda db: analyze(db, kind, start, end)
     scope = digest(['fundedflow-local-v1', account, workspace])
     location = root.resolve() / ('ledger-' + scope + '.sqlite3')
     if location.is_symlink():
         raise ValueError('Refusing a symbolic-link ledger database')
     if not location.exists():
+        if calendar is not None:
+            return report(None)
         return (dict(version=1, mode='trade', groups=[]) if kind == 'trade'
                 else dict(version=1, mode='ledger', **coverage, totals=[], by_date=[], by_category=[]))
     if not location.is_file():
@@ -163,6 +260,6 @@ def read_report(root, account, workspace, kind, start=None, end=None):
             row = db.execute("SELECT value FROM scope WHERE name='identity'").fetchone()
             if row is None or row[0] != scope:
                 raise ValueError('Ledger scope does not match this account and workspace')
-            return analyze(db, kind, start, end)
+            return report(db)
     finally:
         db.close()

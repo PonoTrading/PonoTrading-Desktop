@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { JournalCalendar } from './journal-calendar'
 
 type Kind = 'journal' | 'expenses'
 type Totals = { currency: string; label?: string; count: number; income: string; expenses: string; net: string }
@@ -40,6 +41,7 @@ export function LedgerAnalytics() {
   const [end, setEnd] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  const [calendarOpen, setCalendarOpen] = useState(false)
   const epoch = useRef(0)
   useEffect(() => {
     let active = true
@@ -138,5 +140,8 @@ export function LedgerAnalytics() {
       <details><summary>By date</summary><TotalsTable name="Totals by date" rows={result.by_date} /></details>
       </> : <p>No income or expenses in this date range.</p>}
     </>}
+    {bridge?.ponoStoreAnalytics && <button type="button" className={action} aria-expanded={calendarOpen}
+      onClick={() => setCalendarOpen(open => !open)}>{calendarOpen ? 'Hide Journal calendar' : 'Open Journal calendar'}</button>}
+    {calendarOpen && <JournalCalendar />}
   </section>
 }

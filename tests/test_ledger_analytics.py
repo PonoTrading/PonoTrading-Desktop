@@ -114,6 +114,63 @@ class AnalyticsTest(unittest.TestCase):
         self.assertEqual(empty['totals'], [])
         self.assertFalse(self.data.exists())
 
+    def test_journal_calendar_close_date_dst_exact_day_and_scope(self):
+        def frame(kind='calendar', *flags, **kwargs):
+            return self.command(kind, 'trade', flags=flags, **kwargs)
+
+        month = ('--month', '2026-03', '--basis', 'ET')
+        self.assertEqual(frame('calendar', *month)['groups'], [])
+        self.assertFalse(self.data.exists())
+        def record(instant, account='SIM', currency='USD', gross='0.00000003', fees='0.00000001'):
+            return self.command('create', 'trade', dict(timestamp=instant, account=account, currency=currency,
+                                gross_pnl=gross, fees=fees, symbol='MNQ', side='long', quantity='1',
+                                notes='synthetic note'))
+        # Midnight Eastern before/after the spring DST change: UTC cutoff moves 05:00 to 04:00.
+        record('2026-03-08T04:59:59Z')
+        record('2026-03-08T05:00:00Z')
+        record('2026-03-09T03:59:59Z')
+        record('2026-03-09T04:00:00Z')
+        record('2026-03-08T05:00:00Z', currency='JPY')
+        record('2026-03-08T05:00:00Z', account='OTHER')
+        report = frame('calendar', *month)
+        group = next(x for x in report['groups'] if (x['account'], x['currency']) == ('SIM', 'USD'))
+        self.assertEqual([(x['day'], x['count']) for x in group['days']],
+                         [('2026-03-07', 1), ('2026-03-08', 2), ('2026-03-09', 1)])
+        self.assertEqual(group['totals'], dict(count=4, gross='0.00000012', fees='0.00000004', net='0.00000008'))
+        self.assertEqual(len(report['groups']), 3)
+        args = ('--day', '2026-03-08', '--account-label', 'SIM', '--currency', 'USD')
+        day = frame('calendar', *month, *args)
+        self.assertEqual(day['totals']['net'], '0.00000004')
+        self.assertEqual([r['notes'] for r in day['trades']], ['synthetic note'] * 2)
+        self.assertFalse(day['has_more'])
+        self.assertEqual(frame('calendar', *month, *args, workspace='other')['totals']['count'], 0)
+        utc = frame('calendar', '--month', '2026-03', '--basis', 'UTC', *args)
+        self.assertEqual([r['timestamp'] for r in utc['trades']],
+                         ['2026-03-08T04:59:59.000000+00:00', '2026-03-08T05:00:00.000000+00:00'])
+        # Nov 1's repeated Eastern 01:30 labels share a date but distinct UTC times.
+        record('2026-11-01T01:30:00-04:00')
+        record('2026-11-01T01:30:00-05:00')
+        fall = frame('calendar', '--month', '2026-11', '--basis', 'ET',
+                     '--day', '2026-11-01', '--account-label', 'SIM', '--currency', 'USD')
+        self.assertEqual([r['timestamp'][:16] for r in fall['trades']], ['2026-11-01T05:30', '2026-11-01T06:30'])
+
+    def test_journal_calendar_day_page_totals_remain_complete(self):
+        file = self.data.parent / 'many-trades.csv'
+        with file.open('w', newline='') as stream:
+            writer = csv.writer(stream)
+            writer.writerow(('timestamp','symbol','side','quantity','gross_pnl','fees','currency','external_id'))
+            writer.writerows(('2026-01-05T01:00:00Z','MNQ','long','1','1.01','0.01','USD', f'fixture-{i}')
+                             for i in range(26))
+        self.command('import-csv', 'trade', flags=('--file', str(file), '--origin', 'local'))
+        args = ('--month','2026-01','--basis','UTC','--day','2026-01-05','--account-label','','--currency','USD')
+        first = self.command('calendar', 'trade', flags=args)
+        tail = self.command('calendar', 'trade', flags=(*args, '--offset', '25'))
+        self.assertEqual((len(first['trades']), len(tail['trades'])), (25, 1))
+        self.assertTrue(first['has_more'])
+        self.assertFalse(tail['has_more'])
+        self.assertEqual(first['totals'], tail['totals'])
+        self.assertEqual(tail['totals']['net'], '26')
+
     def test_ambiguous_legacy_metadata_fails_closed(self):
         self.trade(1, '3', '0')
         db = sqlite3.connect(next(self.data.glob('*.sqlite3')))

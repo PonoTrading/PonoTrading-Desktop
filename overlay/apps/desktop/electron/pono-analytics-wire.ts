@@ -64,3 +64,61 @@ export function analyticsWire(kind: string, result: Row): Row | null {
   }
   return output
 }
+
+const monthPattern = /^\d{4}-(?:0[1-9]|1[0-2])$/
+export function calendarArgs(raw: unknown) {
+  if (!object(raw) || typeof raw.month !== 'string' || !monthPattern.test(raw.month) ||
+      (raw.basis !== 'UTC' && raw.basis !== 'ET')) return null
+  const { month, basis, day, account, currency: unit, offset } = raw
+  if (day === undefined) {
+    if (Object.keys(raw).some(key => !['month', 'basis'].includes(key))) return null
+    return { month, basis }
+  }
+  if (Object.keys(raw).some(key => !['month', 'basis', 'day', 'account', 'currency', 'offset'].includes(key)) ||
+      !ledgerDate(day) || !day.startsWith(month + '-') || typeof account !== 'string' || !label(account, 120) ||
+      typeof unit !== 'string' || !currency(unit) || typeof offset !== 'number' || !count(offset) || offset > 0x7fffffff) return null
+  return { month, basis, day, account, currency: unit, offset }
+}
+
+function calendarTotals(value: unknown): Row | null {
+  if (!object(value) || !count(value.count) || !['gross', 'fees', 'net'].every(k => numberString(value[k]))) return null
+  return fields(['count', 'gross', 'fees', 'net'], value)
+}
+
+export function calendarWire(raw: Row, args: NonNullable<ReturnType<typeof calendarArgs>>): Row | null {
+  if (raw.version !== 1 || raw.mode !== 'journal-calendar' || raw.month !== args.month || raw.basis !== args.basis) return null
+  const result = fields(['version', 'mode', 'month', 'basis'], raw)
+  if (args.day !== undefined) {
+    if (raw.day !== args.day || raw.account !== args.account || raw.currency !== args.currency ||
+        raw.offset !== args.offset || typeof raw.has_more !== 'boolean' ||
+        !Array.isArray(raw.trades) || raw.trades.length > 25) return null
+    const totals = calendarTotals(raw.totals)
+    if (!totals) return null
+    const trades: Row[] = []
+    for (const row of raw.trades) {
+      if (!object(row) || typeof row.timestamp !== 'string' || !stamp.test(row.timestamp) ||
+          !label(row.symbol, 120) || !['long', 'short'].includes(String(row.side)) ||
+          typeof row.notes !== 'string' || row.notes.length > 4000 ||
+          !['quantity', 'gross', 'fees', 'net'].every(k => numberString(row[k]))) return null
+      trades.push(fields(['timestamp', 'symbol', 'side', 'quantity', 'gross', 'fees', 'net', 'notes'], row))
+    }
+    return { ...result, ...fields(['day', 'account', 'currency', 'offset', 'has_more'], raw), totals, trades }
+  }
+  if (!Array.isArray(raw.groups) || raw.groups.length > 100) return null
+  const groups: Row[] = []
+  for (const group of raw.groups) {
+    if (!object(group) || !label(group.account, 120) || !currency(group.currency) ||
+        !Array.isArray(group.days) || group.days.length > 31) return null
+    const totals = calendarTotals(group.totals)
+    if (!totals) return null
+    const days: Row[] = []
+    for (const day of group.days) {
+      if (!object(day) || !ledgerDate(day.day) || !day.day.startsWith(args.month + '-')) return null
+      const dayTotals = calendarTotals(day)
+      if (!dayTotals) return null
+      days.push({ day: day.day, ...dayTotals })
+    }
+    groups.push({ account: group.account, currency: group.currency, totals, days })
+  }
+  return { ...result, groups }
+}
