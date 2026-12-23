@@ -161,6 +161,7 @@ export function PriceChart() {
   const [grant, setGrant] = useState<FileGrant | null>(null)
   const [vendor, setVendor] = useState<VendorMapping['vendor'] | ''>('')
   const [normalization, setNormalization] = useState<NormalizationReceipt | null>(null)
+  const [pending, setPending] = useState<{ grant: FileGrant; hint: NonNullable<ReturnType<typeof chartHints>>; normalization: NormalizationReceipt } | null>(null)
   const [hint, setHint] = useState<ReturnType<typeof chartHints>>(null)
   const [noAutomatic, setNoAutomatic] = useState(false)
   const [renderer, setRenderer] = useState<'strict' | 'observed'>('strict')
@@ -175,9 +176,11 @@ export function PriceChart() {
   const [error, setError] = useState<Failure['error'] | null>(null)
   const active = useRef(0)
   const managed = useRef<string | null>(null)
+  const pendingToken = useRef<string | null>(null)
   const releaseManaged = useCallback((token: string | null) => {
     if (token) void native?.ponoChartRelease?.(token).catch(() => {})
     if (managed.current === token) managed.current = null
+    if (pendingToken.current === token) pendingToken.current = null
   }, [native])
 
   useEffect(() => {
@@ -185,6 +188,8 @@ export function PriceChart() {
     const off = native?.onPonoChartInvalidated?.(() => {
       active.current++
       releaseManaged(managed.current)
+      releaseManaged(pendingToken.current)
+      setPending(null)
       setNormalization(null)
       setGrant(null)
       setHint(null)
@@ -201,6 +206,7 @@ export function PriceChart() {
       off?.()
       active.current++
       releaseManaged(managed.current)
+      releaseManaged(pendingToken.current)
       void native?.ponoChartCancel?.().catch(() => {})
     }
   }, [native, releaseManaged])
@@ -217,8 +223,12 @@ export function PriceChart() {
           : await native.ponoChartPick()
       if (current !== active.current) return
       if (response.ok) {
-        releaseManaged(managed.current)
-        setNormalization(null)
+        if (managed.current !== response.selection.token) {
+          releaseManaged(managed.current)
+          setNormalization(null)
+        }
+        releaseManaged(pendingToken.current)
+        setPending(null)
         setSnapshot(null)
         setRequest(null)
         setPrevious([])
@@ -305,29 +315,18 @@ export function PriceChart() {
         if (response.error.code !== 'cancelled') setError(response.error)
         return
       }
-      // A successful native conversion assigned a new grant and retired the old one.
-      // Never chart a result before validating and displaying its receipt.
-      releaseManaged(managed.current)
+      // Native conversion stages a separate token. Keep the active chart and
+      // its navigation until an explicit first window succeeds.
+      releaseManaged(pendingToken.current)
       const preview = response.normalization && normalizationHints(response.normalization, mapping)
       if (!preview || response.selection.format !== 'csv') {
         releaseManaged(response.selection.token)
-        setGrant(null)
-        setHint(null)
-        setNormalization(null)
-        setSnapshot(null)
-        setRequest(null)
-        setPrevious([])
+        setPending(null)
         setError({ code: 'invalid-output', message: 'The vendor history conversion returned an invalid preview.' })
         return
       }
-      managed.current = response.selection.token
-      setGrant(response.selection)
-      setHint(preview)
-      setNormalization(response.normalization)
-      setNoAutomatic(false)
-      setSnapshot(null)
-      setRequest(null)
-      setPrevious([])
+      pendingToken.current = response.selection.token
+      setPending({ grant: response.selection, hint: preview, normalization: response.normalization })
     } catch {
       if (current === active.current) setError({ code: 'unavailable', message: 'Could not convert this local vendor export.' })
     } finally {
@@ -339,14 +338,8 @@ export function PriceChart() {
   }
 
   function discardNormalization() {
-    releaseManaged(managed.current)
-    setGrant(null)
-    setHint(null)
-    setNormalization(null)
-    setNoAutomatic(false)
-    setSnapshot(null)
-    setRequest(null)
-    setPrevious([])
+    releaseManaged(pendingToken.current)
+    setPending(null)
     setError(null)
   }
 
@@ -373,11 +366,21 @@ export function PriceChart() {
           setError({ code: 'invalid', message: 'The local reader returned an invalid chart window.' })
           return
         }
+        if (pending?.grant.token === next.token) {
+          releaseManaged(managed.current)
+          managed.current = next.token
+          pendingToken.current = null
+          setGrant(pending.grant)
+          setHint(pending.hint)
+          setNormalization(pending.normalization)
+          setNoAutomatic(false)
+          setPending(null)
+        }
         setSnapshot(response.result)
         setRequest(next)
         setPrevious(prior)
       } else if (response.error.code !== 'cancelled') {
-        if (response.error.code === 'file-changed') {
+        if (response.error.code === 'file-changed' && pending?.grant.token !== next.token) {
           setSnapshot(null)
           setRequest(null)
           setPrevious([])
@@ -395,9 +398,13 @@ export function PriceChart() {
     }
   }
 
+  const displayGrant = pending?.grant ?? grant
+  const displayHint = pending?.hint ?? hint
+  const displayNormalization = pending?.normalization ?? normalization
+  const displayRequest = request && request.token === displayGrant?.token ? request : null
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!grant || busy) return
+    if (!displayGrant || busy) return
     const form = new FormData(event.currentTarget)
     const value = (key: string) => String(form.get(key) ?? '').trim()
     const symbol = value('symbol'),
@@ -435,7 +442,7 @@ export function PriceChart() {
     const withSeconds = (stamp: string) => stamp.replace(/(T\d{2}:\d{2})(Z|[+-]\d{2}:\d{2})$/, '$1:00$2')
     void load(
       {
-        token: grant.token,
+        token: displayGrant.token,
         symbol,
         source,
         start: withSeconds(start),
@@ -450,7 +457,7 @@ export function PriceChart() {
   }
 
   const useDemo = () => {
-    if (normalization) discardNormalization()
+    if (pending) discardNormalization()
     setSnapshot(demo)
     setError(null)
     setRequest(null)
@@ -545,36 +552,36 @@ export function PriceChart() {
           </form>
         </details>
       )}
-      {normalization && (
+      {pending && (
         <section className="pono-workbench-form" aria-label="Vendor normalization preview">
           <h4>Review converted history</h4>
-          <p><strong>{normalization.originalName}</strong> · {normalization.vendor === 'tradingview' ? 'TradingView chart CSV' : 'NinjaTrader Historical Minute TXT'}</p>
-          <p>{normalization.count} normalized bars · {normalization.seconds}s interval · original bar {normalization.inputTimeLabel} → UTC bar starts.</p>
-          <p>First: {normalization.first} · Last: {normalization.last} (normalized UTC starts).</p>
-          <p>{normalization.closePolicy === 'drop-last' ? 'Last bar omitted.' : normalization.closePolicy === 'closed' ? 'All bars declared closed.' : `Price type: ${normalization.priceType}.`}
-            {normalization.timezone && ` Naive timestamps: ${normalization.timezone}.`}{normalization.volumeColumn && ` Volume: ${normalization.volumeColumn}.`}
+          <p><strong>{pending.normalization.originalName}</strong> · {pending.normalization.vendor === 'tradingview' ? 'TradingView chart CSV' : 'NinjaTrader Historical Minute TXT'}</p>
+          <p>{pending.normalization.count} normalized bars · {pending.normalization.seconds}s interval · original bar {pending.normalization.inputTimeLabel} → UTC bar starts.</p>
+          <p>First: {pending.normalization.first} · Last: {pending.normalization.last} (normalized UTC starts).</p>
+          <p>{pending.normalization.closePolicy === 'drop-last' ? 'Last bar omitted.' : pending.normalization.closePolicy === 'closed' ? 'All bars declared closed.' : `Price type: ${pending.normalization.priceType}.`}
+            {pending.normalization.timezone && ` Naive timestamps: ${pending.normalization.timezone}.`}{pending.normalization.volumeColumn && ` Volume: ${pending.normalization.volumeColumn}.`}
           </p>
-          <p>The converted copy is temporary and read-only; the chart request below is prefilled with the most recent available interval (up to 360 wall-clock slots). Review it and choose Load chart window. Repeat conversion to incorporate changes to the original export.</p>
+          <p>The converted copy is temporary and read-only; the chart request below is prefilled with the most recent available interval (up to 360 wall-clock slots). Review it and choose Load chart window. Your working chart stays open until the new chart loads successfully. Repeat conversion to incorporate changes to the original export.</p>
           <button className={action} type="button" disabled={busy} onClick={discardNormalization}>Discard converted history</button>
         </section>
       )}
-      {grant && (canPick || canNormalize) && (
-        <form key={grant.token} className="pono-workbench-form" aria-label="Chart window" onSubmit={submit}>
+      {displayGrant && (canPick || canNormalize) && (
+        <form key={displayGrant.token} className="pono-workbench-form" aria-label="Chart window" onSubmit={submit}>
           <p>
-            <strong>{grant.name}</strong> · {grant.format.toUpperCase()} · normalized OHLC file with bar-start
+            <strong>{displayGrant.name}</strong> · {displayGrant.format.toUpperCase()} · normalized OHLC file with bar-start
             timestamps
           </p>
-          {hint && (
+          {displayHint && (
             <p>
-              Found {hint.count} bars.{' '}
-              {hint.confirmed
-                ? `Confirmed file interval: ${hint.confirmed}s.`
-                : hint.measured
-                  ? `Smallest observed spacing: ${hint.measured}s. Confirm the actual interval the file was exported with.`
+              Found {displayHint.count} bars.{' '}
+              {displayHint.confirmed
+                ? `Confirmed file interval: ${displayHint.confirmed}s.`
+                : displayHint.measured
+                  ? `Smallest observed spacing: ${displayHint.measured}s. Confirm the actual interval the file was exported with.`
                   : 'The bar interval could not be identified.'}
             </p>
           )}
-          {noAutomatic && (
+          {!pending && noAutomatic && (
             <p>
               Confirm the symbol and original bar interval, then load the suggested recent range or choose your own.
             </p>
@@ -584,28 +591,28 @@ export function PriceChart() {
               Chart symbol{' '}
               <input
                 name="symbol"
-                readOnly={Boolean(normalization)}
-                defaultValue={hint?.symbol ?? ''}
+                readOnly={Boolean(displayNormalization)}
+                defaultValue={displayRequest?.symbol ?? displayHint?.symbol ?? ''}
                 required
                 maxLength={64}
                 placeholder="e.g. MNQH27"
               />
             </label>
             <label>
-              Source label (optional) <input name="source" maxLength={128} defaultValue={normalization ? normalization.vendor === 'tradingview' ? 'TradingView chart CSV' : `NinjaTrader Historical Minute (${normalization.priceType})` : ''} placeholder="Label this file's source" />
+              Source label (optional) <input name="source" maxLength={128} defaultValue={displayRequest?.source ?? (displayNormalization ? displayNormalization.vendor === 'tradingview' ? 'TradingView chart CSV' : `NinjaTrader Historical Minute (${displayNormalization.priceType})` : '')} placeholder="Label this file's source" />
             </label>
             <label>
               File bar interval (seconds){' '}
               <input
                 name="seconds"
-                readOnly={Boolean(normalization)}
+                readOnly={Boolean(displayNormalization)}
                 required
                 type="number"
                 inputMode="numeric"
                 min={1}
                 max={86400}
                 step={1}
-                defaultValue={hint?.confirmed ?? ''}
+                defaultValue={displayRequest?.seconds ?? displayHint?.confirmed ?? ''}
               />
             </label>
             <label>
@@ -617,21 +624,22 @@ export function PriceChart() {
                 min={1}
                 max={604800}
                 step={1}
+                defaultValue={displayRequest?.aggregateSeconds ?? ''}
                 placeholder="No grouping"
               />
             </label>
             <label>
               Start (inclusive, with offset){' '}
-              <input name="start" defaultValue={hint?.start ?? ''} required placeholder="2026-12-21T09:30:00-05:00" />
+              <input name="start" defaultValue={displayRequest?.start ?? displayHint?.start ?? ''} required placeholder="2026-12-21T09:30:00-05:00" />
             </label>
             <label>
               End (exclusive, with offset){' '}
-              <input name="end" defaultValue={hint?.end ?? ''} required placeholder="2026-12-21T16:00:00-05:00" />
+              <input name="end" defaultValue={displayRequest?.end ?? displayHint?.end ?? ''} required placeholder="2026-12-21T16:00:00-05:00" />
             </label>
-            <label>SMA period <input name="sma" type="number" min={1} max={pageLimit} step={1} required defaultValue={defaultIndicators.sma} /></label>
-            <label>EMA period <input name="ema" type="number" min={1} max={pageLimit} step={1} required defaultValue={defaultIndicators.ema} /></label>
-            <label>RSI period <input name="rsi" type="number" min={1} max={pageLimit} step={1} required defaultValue={defaultIndicators.rsi} /></label>
-            <label>ATR period <input name="atr" type="number" min={1} max={pageLimit} step={1} required defaultValue={defaultIndicators.atr} /></label>
+            <label>SMA period <input name="sma" type="number" min={1} max={pageLimit} step={1} required defaultValue={displayRequest?.indicators?.sma ?? defaultIndicators.sma} /></label>
+            <label>EMA period <input name="ema" type="number" min={1} max={pageLimit} step={1} required defaultValue={displayRequest?.indicators?.ema ?? defaultIndicators.ema} /></label>
+            <label>RSI period <input name="rsi" type="number" min={1} max={pageLimit} step={1} required defaultValue={displayRequest?.indicators?.rsi ?? defaultIndicators.rsi} /></label>
+            <label>ATR period <input name="atr" type="number" min={1} max={pageLimit} step={1} required defaultValue={displayRequest?.indicators?.atr ?? defaultIndicators.atr} /></label>
           </div>
           <p>Indicators are calculated locally over the loaded page; incomplete or absent bars reset the warm-up. EMA uses an SMA seed, not a claim of Pine parity. Choose periods and reload to recalculate.</p>
           <p>
@@ -642,7 +650,7 @@ export function PriceChart() {
             <button className={`${action} pono-workbench-primary`} type="submit" disabled={busy}>
               Load chart window
             </button>
-            {error?.code === 'file-changed' && !normalization && native?.ponoChartReload && (
+            {error?.code === 'file-changed' && !displayNormalization && native?.ponoChartReload && (
               <button className={action} type="button" disabled={busy} onClick={() => void choose(true)}>
                 Reload changed file
               </button>

@@ -203,6 +203,7 @@ export function registerPonoChartIpc(
   }
 ): () => void {
   const grants = new WeakMap<WebContents, ChartGrant>()
+  const pending = new WeakMap<WebContents, ChartGrant>()
   const liveGrants = new Set<ChartGrant>()
   let context = 0
   let selecting = false
@@ -227,23 +228,42 @@ export function registerPonoChartIpc(
     await clearIndex(grant)
     if (grant.managedDir) await rm(grant.managedDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 }).catch(() => undefined)
   }
-  function assignGrant(owner: WebContents, grant: FileGrant & { format: 'csv' | 'parquet' }, managedDir?: string, displayName?: string) {
-    const prior = grants.get(owner)
-    if (prior) dispose(prior)
+  function assignGrant(owner: WebContents, grant: FileGrant & { format: 'csv' | 'parquet' }, managedDir?: string, displayName?: string, staged = false) {
+    const preview = pending.get(owner)
+    if (preview) dispose(preview)
+    if (!staged) {
+      const prior = grants.get(owner)
+      if (prior) dispose(prior)
+    }
     const selected: ChartGrant = {
       ...grant, cache: new Map(), owner, release: () => dispose(selected), managedDir, displayName
     }
-    grants.set(owner, selected)
+    if (staged) pending.set(owner, selected)
+    else grants.set(owner, selected)
     liveGrants.add(selected)
     owner.once('destroyed', selected.release)
     touch(selected)
     return selected
+  }
+  function chartGrant(owner: WebContents, token: unknown) {
+    if (typeof token !== 'string') return undefined
+    const candidate = pending.get(owner)
+    const selected = grants.get(owner)
+    return candidate?.token === token ? candidate : selected?.token === token ? selected : undefined
+  }
+  function promote(grant: ChartGrant) {
+    if (pending.get(grant.owner) !== grant) return
+    pending.delete(grant.owner)
+    const old = grants.get(grant.owner)
+    if (old) dispose(old)
+    grants.set(grant.owner, grant)
   }
   function dispose(grant: ChartGrant) {
     if (grant.retired) return
     grant.retired = true
     liveGrants.delete(grant)
     if (grants.get(grant.owner) === grant) grants.delete(grant.owner)
+    if (pending.get(grant.owner) === grant) pending.delete(grant.owner)
     grant.owner.removeListener('destroyed', grant.release)
     if (grant.timer) clearTimeout(grant.timer)
     grant.cache.clear()
@@ -385,7 +405,7 @@ export function registerPonoChartIpc(
       if (controller.signal.aborted) return fail('cancelled', 'History conversion stopped.')
       const originalName = path.basename(source.file)
       const name = originalName + ' (normalized)'
-      const selected = assignGrant(event.sender, { ...grant, format: 'csv' }, owned, name)
+      const selected = assignGrant(event.sender, { ...grant, format: 'csv' }, owned, name, true)
       owned = undefined
       return { ok: true, selection: { token: selected.token, name, format: 'csv' },
         normalization: { originalName, vendor: params.vendor, count, first, last, seconds: params.seconds,
@@ -402,8 +422,8 @@ export function registerPonoChartIpc(
     }
   })
   ipc.handle('hermes:pono-chart:release', async (event, token) => {
-    const grant = grants.get(event.sender)
-    if (!permitted(event) || !grant || grant.token !== token) return false
+    const grant = chartGrant(event.sender, token)
+    if (!permitted(event) || !grant) return false
     dispose(grant)
     return true
   })
@@ -445,8 +465,8 @@ export function registerPonoChartIpc(
     if (active || selecting) return busy()
     const params = chartOptions(raw)
     if (!params) return fail('invalid-options', 'Enter a symbol, interval and valid offset-aware time window.')
-    const grant = grants.get(event.sender)
-    if (!grant || grant.token !== params.token || Date.now() >= grant.expires) return expired()
+    const grant = chartGrant(event.sender, params.token)
+    if (!grant || Date.now() >= grant.expires) return expired()
 
     const controller = new AbortController()
     const job = { owner: event.sender, controller, grant }
@@ -454,7 +474,7 @@ export function registerPonoChartIpc(
     touch(grant)
     const stop = () => controller.abort()
     event.sender.once('destroyed', stop)
-    const current = () => permitted(event) && grants.get(event.sender) === grant
+    const current = () => permitted(event) && chartGrant(event.sender, params.token) === grant
     try {
       if (!await unchanged(grant)) { grant.cache.clear(); await clearIndex(grant); return changed() }
       if (!current()) return expired()
@@ -509,6 +529,7 @@ export function registerPonoChartIpc(
         grant.cache.set(key, wire.result)
         if (grant.cache.size > maxCachedPages) grant.cache.delete(grant.cache.keys().next().value!)
         touch(grant)
+        promote(grant)
       }
       return wire
     } catch {

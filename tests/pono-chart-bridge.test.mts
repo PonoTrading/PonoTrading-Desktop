@@ -364,3 +364,58 @@ test('vendor mapping only reads picker-selected sources and issues disposable no
     await rm(work, { recursive: true, force: true })
   }
 })
+
+test('converted history staging preserves an indexed chart until a successful first load', async () => {
+  const work = await mkdtemp(path.join(os.tmpdir(), 'pono-chart-swap-'))
+  const a = path.join(work, 'a.csv'), b = path.join(work, 'b.csv')
+  await writeFile(a, 'time,open,high,low,close,volume\n2025-06-03T13:30:00Z,100,102,99,101,10\n2025-06-03T13:31:00Z,101,103,100,102,20\n')
+  await writeFile(b, 'time,open,high,low,close\n2025-06-03T13:30:00Z,200,202,199,201\n2025-06-03T13:31:00Z,201,203,200,202\n')
+  const u = fixture(skillDir, a)
+  const tv = { vendor: 'tradingview', symbol: 'MNQ', seconds: 60, timeLabel: 'start', closePolicy: 'closed' }
+  try {
+    const prior = await u.call('pick')
+    const query = { ...opts, token: prior.selection.token, limit: 1 }
+    assert.equal((await u.call('inspect', { token: query.token })).ok, true)
+    const first = await u.call('window', query)
+    assert.equal(first.result.bars[0].close, 101)
+    const later = { ...query, start: first.result.next_start }
+    const second = await u.call('window', later)
+    assert.equal(second.result.bars[0].close, 102)
+    u.setPick(b)
+    const preview = await u.call('normalize', tv)
+    assert.equal(preview.ok, true, JSON.stringify(preview))
+    assert.deepEqual(await u.call('window', later), second, 'A must remain usable while B is staged')
+    assert.equal((await u.call('window', { ...query, token: preview.selection.token }, u.secondary)).error.code, 'selection-expired')
+    assert.equal(await u.call('release', preview.selection.token, u.secondary), false)
+    assert.equal(await u.call('release', preview.selection.token), true)
+    assert.deepEqual(await u.call('window', query), first, 'discard must preserve A and its cache')
+    const next = await u.call('normalize', tv)
+    const candidate = { ...query, token: next.selection.token }
+    assert.equal((await u.call('window', { ...candidate, symbol: 'WRONG' })).ok, false)
+    assert.deepEqual(await u.call('window', later), second, 'failed B load must preserve A')
+    let cancelled: Promise<boolean> | undefined
+    u.afterProgress(state => {
+      if (state === 'loading') cancelled = u.call('cancel')
+    })
+    assert.equal((await u.call('window', candidate)).error.code, 'cancelled')
+    assert.equal(await cancelled, true)
+    u.afterProgress(() => {})
+    assert.deepEqual(await u.call('window', later), second, 'cancelled B load must preserve A')
+    const good = await u.call('window', candidate)
+    assert.equal(good.ok, true, JSON.stringify(good))
+    assert.equal(good.result.bars[0].close, 201)
+    assert.equal((await u.call('window', query)).error.code, 'selection-expired')
+    assert.equal((await u.call('window', { ...candidate, start: good.result.next_start })).result.bars[0].close, 202)
+    assert.equal(u.progress.filter(state => state === 'indexing').length, 1)
+    const staged = await u.call('normalize', tv)
+    const replaced = await u.call('normalize', tv)
+    assert.equal((await u.call('window', { ...candidate, token: staged.selection.token })).error.code, 'selection-expired')
+    assert.equal((await u.call('window', candidate)).ok, true)
+    u.invalidate()
+    assert.equal((await u.call('window', candidate)).error.code, 'selection-expired')
+    assert.equal((await u.call('window', { ...candidate, token: replaced.selection.token })).error.code, 'selection-expired')
+  } finally {
+    u.invalidate()
+    await rm(work, { recursive: true, force: true })
+  }
+})
