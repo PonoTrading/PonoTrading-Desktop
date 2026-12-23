@@ -159,3 +159,27 @@ test('built-in sample uses a fixed packaged pair, not a picker or previous user 
   assert.equal(mixed.error.code, 'selection-expired')
   assert.equal(f.picks(), 3)
 }))
+
+test('market structure requires three role-bound grants and projects actual local study', async () => exercise(async f => {
+  const args = await f.grants()
+  const opening = path.join(f.scratch, 'weekly.csv')
+  await writeFile(opening, 'session\n2026-03-09\n')
+  f.selection('openings', opening)
+  const picked = await f.call('pick', 'openings')
+  assert.equal(picked.ok, true)
+  const request = { ...args, openingsToken: picked.selection.token, timezone: 'America/New_York', projections: [.5] }
+  assert.equal((await f.call('run-structure', { ...request, path: 'arbitrary' })).error.code, 'invalid-options')
+  assert.equal((await f.call('run-structure', { ...request, openingsToken: args.scheduleToken })).error.code, 'invalid-options')
+  assert.equal((await f.call('run-structure', request, f.outside)).error.code, 'not-allowed')
+  const result = await f.call('run-structure', request)
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.ok(!JSON.stringify(result).includes(f.scratch))
+  assert.equal(result.result.summary.references.current_week_opening.eligible_sessions, 1)
+  const r = result.result.sessions[3].references.current_week_opening
+  assert.equal(r.levels.midpoint, 108)
+  assert.equal(r.levels['upper_0.5x'], 122)
+  assert.equal(result.result.sessions[2].references.current_week_opening.events, null)
+  await writeFile(opening, 'session\n')
+  assert.equal((await f.call('run-structure', request)).error.code, 'file-changed')
+  assert.equal((await f.call('run-structure', request)).error.code, 'selection-expired')
+}))

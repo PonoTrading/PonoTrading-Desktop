@@ -61,6 +61,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   },
   ponoSessionStudyPick: (role: unknown) => ipcRenderer.invoke('hermes:pono-session-study:pick', role),
   ponoSessionStudyExample: () => ipcRenderer.invoke('hermes:pono-session-study:example'),
+  ponoMarketStructureRun: (options: unknown) => ipcRenderer.invoke('hermes:pono-session-study:run-structure', options),
   ponoSessionStudyRun: (options: unknown) => ipcRenderer.invoke('hermes:pono-session-study:run', options),
   ponoSessionStudyCancel: () => ipcRenderer.invoke('hermes:pono-session-study:cancel'),
   onPonoSessionStudyInvalidated: (callback: () => void) => {

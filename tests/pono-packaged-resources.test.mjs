@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -44,7 +44,7 @@ const required = {
   'pono-bars': [
     'SKILL.md', 'requirements-parquet.txt', 'example.csv',
     'scripts/bars.py', 'scripts/import_vendor_bars.py', 'scripts/import_workbook_bars.py', 'scripts/chart_window.py', 'scripts/chart_index.py', 'scripts/chart_indicators.py',
-    'scripts/session_study.py', 'examples/session-study/bars.csv', 'examples/session-study/windows.csv'
+    'scripts/session_study.py', 'scripts/market_structure.py', 'examples/session-study/bars.csv', 'examples/session-study/windows.csv'
   ],
   'pono-ledger': [
     'SKILL.md', 'examples/journal.csv', 'examples/expenses.csv', 'scripts/ledger.py', 'scripts/ledger_store.py',
@@ -109,6 +109,13 @@ test('lookups succeed from a resources-only staging directory', () => {
     const study = JSON.parse(run('pono-bars/scripts/session_study.py', path.join(resourceRoot, example, 'bars.csv'),
       '--schedule', path.join(resourceRoot, example, 'windows.csv'), '--symbol', 'DEMO', '--seconds', '60'))
     assert.equal(study.sessions.length, 4)
+    const openings = path.join(resourceRoot, 'synthetic-week-openings.csv')
+    writeFileSync(openings, 'session\n2026-03-09\n')
+    const structure = JSON.parse(run('pono-bars/scripts/market_structure.py', path.join(resourceRoot, example, 'bars.csv'),
+      '--schedule', path.join(resourceRoot, example, 'windows.csv'), '--week-openings', openings,
+      '--symbol', 'DEMO', '--seconds', '60', '--projection', '0.5'))
+    assert.equal(structure.summary.references.current_week_opening.eligible_sessions, 1)
+    assert.equal(structure.sessions[3].references.current_week_opening.levels.midpoint, 108)
     run('pono-bars/scripts/chart_indicators.py', '--help')
     run('pono-bars/scripts/import_workbook_bars.py', '--help')
     const book = path.join(resourceRoot, 'synthetic.xlsx')

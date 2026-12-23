@@ -39,7 +39,7 @@ FILES = (
 class PrivacyPolicy(unittest.TestCase):
     def test_assembly_hook_applies_to_both_variants(self):
         source = Path(__file__).resolve().parents[1] / 'prepare.py'
-        code = ast.parse(source.read_text())
+        code = ast.parse(source.read_text(encoding="utf-8"))
         assemble = next(x for x in code.body if isinstance(x, ast.FunctionDef) and x.name == 'assemble')
         self.assertTrue(any(isinstance(x, ast.Expr) and isinstance(x.value, ast.Call)
                             and isinstance(x.value.func, ast.Name) and x.value.func.id == 'configure_privacy'
@@ -57,7 +57,7 @@ class PrivacyPolicy(unittest.TestCase):
             configure_privacy(root)
             for relative in FILES:
                 if relative.endswith('.py'):
-                    ast.parse((root / relative).read_text())
+                    ast.parse((root / relative).read_text(encoding="utf-8"))
             def load(name, relative):
                 spec = importlib.util.spec_from_file_location(name, root / relative)
                 module = importlib.util.module_from_spec(spec)
@@ -78,22 +78,22 @@ class PrivacyPolicy(unittest.TestCase):
                 self.assertFalse(raw['telemetry']['shared_metrics']['enabled'])
                 self.assertFalse(raw['telemetry']['shared_metrics']['send'])
             self.assertTrue(consent.offer_consent())  # no stdin, provider setup, or config write
-            sender = ast.parse((root / FILES[2]).read_text())
+            sender = ast.parse((root / FILES[2]).read_text(encoding="utf-8"))
             send = next(x for x in sender.body if isinstance(x, ast.FunctionDef) and x.name == '_post')
             scope = {'_Response': object}
             exec(compile(ast.Module(body=[send], type_ignores=[]), 'sender', 'exec'), scope)
             with self.assertRaisesRegex(RuntimeError, 'disabled'):
                 scope['_post']('https://example.invalid', b'synthetic', timeout=1)
-            client = (root / FILES[7]).read_text()
+            client = (root / FILES[7]).read_text(encoding="utf-8")
             self.assertLess(client.index("method.startsWith('shared_metrics.')"),
                             client.index('const generation = this.connectionGeneration', client.index('override async request<T>')))
-            self.assertIn('showSharedMetrics: false', (root / FILES[9]).read_text())
-            self.assertIn('return false', (root / FILES[8]).read_text().split('export function sharedMetricsOfferPending', 1)[1].split('}', 1)[0])
-            guide = (root / FILES[12]).read_text()
+            self.assertIn('showSharedMetrics: false', (root / FILES[9]).read_text(encoding="utf-8"))
+            self.assertIn('return false', (root / FILES[8]).read_text(encoding="utf-8").split('export function sharedMetricsOfferPending', 1)[1].split('}', 1)[0])
+            guide = (root / FILES[12]).read_text(encoding="utf-8")
             self.assertNotIn('shared_metrics.status', guide)
             self.assertNotIn('copy.privacy', guide)
             self.assertNotIn('t.sharedMetrics', guide)
             self.assertIn('evaluateRuntimeReadiness', guide)
-            self.assertNotIn("await request('shared_metrics.startup_latency'", (root / FILES[16]).read_text())
+            self.assertNotIn("await request('shared_metrics.startup_latency'", (root / FILES[16]).read_text(encoding="utf-8"))
             with self.assertRaises(ValueError):  # unexpected upstream drift: fail closed
                 configure_privacy(root)

@@ -8,10 +8,10 @@ import {
   type Analysis, type FileGrant, type Runtime, fail, mainDocumentAllowed, readSelection, runLocalJson, sameFile
 } from './pono-bars-bridge.ts'
 
-type Role = 'bars' | 'schedule'
+type Role = 'bars' | 'schedule' | 'openings'
 type Row = Record<string, unknown>
 type Grant = FileGrant & { role: Role }
-type Scope = { owner: WebContents; bars?: Grant; schedule?: Grant; release: () => void; sample?: boolean }
+type Scope = { owner: WebContents; bars?: Grant; schedule?: Grant; openings?: Grant; release: () => void; sample?: boolean }
 type Options = {
   expectedUrl: () => string
   isWindowTrusted: (event: IpcMainInvokeEvent) => boolean
@@ -128,6 +128,129 @@ function project(value: Row, params: NonNullable<ReturnType<typeof sessionOption
   } }
 }
 
+const structurePage = 10
+const referenceNames = ['prior_supplied_session', 'current_week_opening', 'prior_week_opening'] as const
+const eventNames = ['range_spans', 'strict_straddles', 'upper_excursion_close_below', 'lower_excursion_close_above'] as const
+const structureStatuses = ['eligible', 'incomplete_reference', 'incomplete_current', 'no_reference_supplied',
+  'opening_not_yet_completed', 'no_declared_opening', 'no_declared_prior_week_opening']
+const structureLevels = ['open', 'high', 'low', 'midpoint', 'close']
+
+export function structureOptions(raw: unknown) {
+  const v = obj(raw)
+  if (!v || Object.keys(v).some(k => !['barsToken', 'scheduleToken', 'openingsToken', 'symbol', 'seconds',
+    'offset', 'timezone', 'projections'].includes(k))) return null
+  const p = sessionOptions(v)
+  if (!p || !p.timezone || p.seconds >= 86400 || typeof v.openingsToken !== 'string' ||
+      v.openingsToken.length !== 36 || [p.barsToken, p.scheduleToken].includes(v.openingsToken) ||
+      !Array.isArray(v.projections) || v.projections.length > 8 ||
+      !v.projections.every(x => number(x) && x >= 0.01 && x <= 10 && Math.round(x * 100) / 100 === x) ||
+      new Set(v.projections).size !== v.projections.length) return null
+  const projections = [...v.projections] as number[]
+  projections.sort((a,b) => a - b)
+  const argv = p.argv.map(x => x.startsWith('--limit=') ? '--limit=' + structurePage : x)
+  for (const b of projections) argv.push('--projection=' + b)
+  return { ...p, argv, openingsToken: v.openingsToken, projections }
+}
+
+function exactKeys(row: Row, keys: readonly string[]) {
+  return Object.keys(row).length === keys.length && keys.every(k => Object.hasOwn(row, k))
+}
+
+function projectedStructure(raw: Row, params: NonNullable<ReturnType<typeof structureOptions>>, source: string): Analysis {
+  const invalid = () => fail('invalid-output', 'The market structure study returned an invalid result.')
+  const { schema_version, symbol, seconds, schedule_zone, offset, next_offset, projection_multiples, sessions } = raw
+  const summary = obj(raw.summary)
+  if (schema_version !== 1 || symbol !== params.symbol || raw.source !== source ||
+      seconds !== params.seconds || schedule_zone !== params.timezone || offset !== params.offset ||
+      !integer(raw.native_source_count, 1) ||
+      !Array.isArray(projection_multiples) || JSON.stringify(projection_multiples) !== JSON.stringify(params.projections) ||
+      !summary || !integer(summary.sessions, 1, 10000) || !integer(summary.complete, 0, summary.sessions) ||
+      !integer(summary.incomplete) || summary.complete + summary.incomplete !== summary.sessions ||
+      !Array.isArray(sessions) || offset >= summary.sessions ||
+      sessions.length !== Math.min(structurePage, summary.sessions - offset) ||
+      next_offset !== (offset + structurePage < summary.sessions ? offset + structurePage : null)) return invalid()
+  const levelsFor = (name: string) => name === 'prior_supplied_session' ? structureLevels :
+    [...structureLevels, ...params.projections.flatMap(b => {
+      const mult = Number.isInteger(b) ? b.toFixed(1) : String(b)
+      return ['upper_' + mult + 'x', 'lower_' + mult + 'x']
+    })]
+  const summaryRefs = obj(summary.references)
+  if (!summaryRefs || !exactKeys(summaryRefs, referenceNames)) return invalid()
+  const cleanSummary: Row = {}
+  for (const name of referenceNames) {
+    const ref = obj(summaryRefs[name])
+    if (!ref || !integer(ref.eligible_sessions, 0, summary.complete)) return invalid()
+    const statuses = obj(ref.statuses), ls = obj(ref.levels)
+    if (!statuses || !ls || Object.entries(statuses).some(([k,v]) => !structureStatuses.includes(k) || !integer(v)) ||
+        Object.values(statuses).reduce<number>((a,b) => a + Number(b), 0) !== summary.sessions ||
+        (statuses.eligible ?? 0) !== ref.eligible_sessions ||
+        !exactKeys(ls, ref.eligible_sessions ? levelsFor(name) : [])) return invalid()
+    const cleanLevels: Row = {}
+    for (const key of Object.keys(ls)) {
+      const es = obj(ls[key])
+      if (!es || !exactKeys(es, eventNames)) return invalid()
+      const cleanEvents: Row = {}
+      for (const event of eventNames) {
+        const hit = obj(es[event])
+        if (!hit || !integer(hit.sessions, 0, ref.eligible_sessions) || !integer(hit.bars, hit.sessions) ||
+            (hit.sessions === 0) !== (hit.bars === 0)) return invalid()
+        cleanEvents[event] = { sessions: hit.sessions, bars: hit.bars }
+      }
+      cleanLevels[key] = cleanEvents
+    }
+    cleanSummary[name] = { eligible_sessions: ref.eligible_sessions, statuses, levels: cleanLevels }
+  }
+  const rows: Row[] = []
+  let last = ''
+  for (const value of sessions) {
+    const r = obj(value)
+    if (!r || typeof r.session !== 'string' || !day.test(r.session) || r.session <= last ||
+        typeof r.week_label_monday !== 'string' || !day.test(r.week_label_monday) ||
+        !timestamp(r.start) || !timestamp(r.end_exclusive) || Date.parse(r.start) >= Date.parse(r.end_exclusive) ||
+        !counts.every(k => integer(r[k])) || !integer(r.expected_count, 1, 200000) ||
+        Number(r.observed_count) + Number(r.missing_count) !== r.expected_count ||
+        r.coverage !== (r.missing_count ? 'incomplete' : 'complete')) return invalid()
+    last = r.session
+    const observed = obj(r.observed), refs = obj(r.references)
+    if (!observed || !refs || !metrics.every(k => observed[k] === null ||
+        (k === 'first' || k === 'last' ? timestamp(observed[k]) : number(observed[k]))) ||
+        (r.observed_count === 0 ? metrics.some(k => observed[k] !== null) : metrics.some(k => observed[k] === null)) ||
+        !exactKeys(refs, referenceNames)) return invalid()
+    const cleanRefs: Row = {}
+    for (const name of referenceNames) {
+      const ref = obj(refs[name])
+      if (!ref || typeof ref.status !== 'string' || !structureStatuses.includes(ref.status) ||
+          !(ref.reference_session === null || (typeof ref.reference_session === 'string' && day.test(ref.reference_session))) ||
+          (ref.status === 'eligible' && r.coverage !== 'complete')) return invalid()
+      const ls = obj(ref.levels), es = obj(ref.events), keys = levelsFor(name)
+      if ((ref.levels !== null && (!ls || !exactKeys(ls, keys) || keys.some(k => !number(ls[k])))) ||
+          (ref.status === 'eligible' ? (!ls || !es || !exactKeys(es, keys)) : ref.events !== null)) return invalid()
+      const cleanEvents: Row = {}
+      if (es) for (const k of keys) {
+        const ev = obj(es[k])
+        if (!ev || !exactKeys(ev, eventNames)) return invalid()
+        const clean: Row = {}
+        for (const e of eventNames) {
+          const hit = obj(ev[e])
+          if (!hit || !integer(hit.bars, 0, Number(r.observed_count)) ||
+              (hit.bars ? (!timestamp(hit.first_bar_start) || Date.parse(hit.first_bar_start) < Date.parse(r.start) ||
+                Date.parse(hit.first_bar_start) >= Date.parse(r.end_exclusive)) : hit.first_bar_start !== null)) return invalid()
+          clean[e] = { bars: hit.bars, first_bar_start: hit.first_bar_start }
+        }
+        cleanEvents[k] = clean
+      }
+      cleanRefs[name] = { status: ref.status, reference_session: ref.reference_session, levels: ls,
+        events: es ? cleanEvents : null }
+    }
+    rows.push({ session: r.session, week_label_monday: r.week_label_monday, start: r.start, end_exclusive: r.end_exclusive,
+      coverage: r.coverage, ...Object.fromEntries(counts.map(k => [k, r[k]])),
+      observed: Object.fromEntries(metrics.map(k => [k, observed[k]])), references: cleanRefs })
+  }
+  return { ok: true, result: { schema_version: 1, symbol, source, seconds, schedule_zone, offset, next_offset,
+      projection_multiples, sessions: rows, summary: { sessions: summary.sessions, complete: summary.complete,
+        incomplete: summary.incomplete, references: cleanSummary } } }
+}
+
 async function unchanged(grant: Grant): Promise<boolean> {
   try {
     const info = await lstat(grant.file, { bigint: true })
@@ -184,6 +307,7 @@ export function registerPonoSessionStudyIpc(ipc: Pick<IpcMain, 'handle'>, option
       const scope = ownerScope(event.sender)
       scope.bars = { ...bars, role: 'bars' }
       scope.schedule = { ...schedule, role: 'schedule' }
+      delete scope.openings
       scope.sample = true
       return { ok: true, bars: { token: bars.token, name: 'Sample price bars', format: 'csv' },
         schedule: { token: schedule.token, name: 'Sample session schedule', format: 'csv' } }
@@ -196,7 +320,7 @@ export function registerPonoSessionStudyIpc(ipc: Pick<IpcMain, 'handle'>, option
 
   ipc.handle('hermes:pono-session-study:pick', async (event, role) => {
     if (!permitted(event)) return denied()
-    if (role !== 'bars' && role !== 'schedule') return fail('invalid-options', 'Choose bars or a session schedule.')
+    if (role !== 'bars' && role !== 'schedule' && role !== 'openings') return fail('invalid-options', 'Choose bars, a session schedule or weekly opening declarations.')
     if (active) return busy()
     const g = generation
     active = { owner: event.sender }
@@ -206,7 +330,7 @@ export function registerPonoSessionStudyIpc(ipc: Pick<IpcMain, 'handle'>, option
       if (!permitted(event) || g !== generation) return denied()
       const f = await readSelection(selected, role === 'bars' ? barsCap : scheduleCap)
       if (!permitted(event) || g !== generation) return denied()
-      if (!f || !(role === 'schedule' ? f.format === 'csv' : f.format === 'csv' || f.format === 'parquet')) {
+      if (!f || !(role !== 'bars' ? f.format === 'csv' : f.format === 'csv' || f.format === 'parquet')) {
         return fail('invalid-file', role === 'bars'
           ? 'Choose a normalized local CSV or Parquet file no larger than 512 MiB.'
           : 'Choose a local schedule CSV no larger than 4 MiB.')
@@ -215,6 +339,7 @@ export function registerPonoSessionStudyIpc(ipc: Pick<IpcMain, 'handle'>, option
       if (scope.sample) {
         delete scope.bars
         delete scope.schedule
+        delete scope.openings
         scope.sample = false
       }
       scope[role] = { ...f, role }
@@ -275,6 +400,56 @@ export function registerPonoSessionStudyIpc(ipc: Pick<IpcMain, 'handle'>, option
       if (!(await unchanged(a)) || !(await unchanged(b))) { release(event.sender); return changed() }
       if (!valid()) return expired()
       return project(result.result, p, source)
+    } catch {
+      return fail('study-failed', 'The local study could not access the selected files or temporary storage.')
+    } finally {
+      event.sender.removeListener('destroyed', stop)
+      if (scratch) await rm(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 }).catch(() => undefined)
+      active = undefined
+    }
+  })
+
+  ipc.handle('hermes:pono-session-study:run-structure', async (event, raw): Promise<Analysis> => {
+    if (!permitted(event)) return denied()
+    if (active) return busy()
+    const p = structureOptions(raw)
+    if (!p) return fail('invalid-options', 'Select three files and enter the instrument and native interval.')
+    const s = scopes.get(event.sender)
+    const a = s?.bars, b = s?.schedule, c = s?.openings
+    if (!a || !b || !c || s?.sample || a.token !== p.barsToken || b.token !== p.scheduleToken || c.token !== p.openingsToken ||
+        Math.min(a.expires, b.expires, c.expires) < Date.now()) return expired()
+    if (new Set([a.file,b.file,c.file]).size !== 3) return fail('invalid-options', 'Choose three separate files.')
+    const source = 'local file'
+    const g = generation
+    const controller = new AbortController()
+    active = { owner: event.sender, controller }
+    const stop = () => controller.abort()
+    const valid = () => !controller.signal.aborted && g === generation && permitted(event) && scopes.get(event.sender) === s
+    event.sender.once('destroyed', stop)
+    let scratch: string | undefined
+    try {
+      const runtime = await options.runtime()
+      if (!valid()) return expired()
+      if (!runtime || !path.isAbsolute(runtime.python)) return fail('runtime', 'Local Python is not configured for this build.')
+      if (!(await unchanged(a)) || !(await unchanged(b)) || !(await unchanged(c))) { release(event.sender); return changed() }
+      if (!valid()) return expired()
+      scratch = await mkdtemp(path.join(os.tmpdir(), 'pono-session-'))
+      if (!valid()) return expired()
+      const result = await runLocalJson({
+        runtime, script: path.join(options.skillDir(), 'scripts', 'market_structure.py'), trustedSiblingImport: true,
+        args: [a.file, '--schedule=' + b.file, '--week-openings=' + c.file, '--scratch-dir=' + scratch, '--source=' + source, ...p.argv],
+        signal: controller.signal, ms: 180_000, limit: 512 * 1024,
+        failure: stderr => /pyarrow/i.test(stderr)
+          ? fail('parquet-runtime', 'Parquet needs PyArrow in the local Python runtime. CSV works without it.')
+          : /zone|offset/i.test(stderr)
+            ? fail('schedule-timezone', 'Verify the session offsets and timezone database. Explicit offsets can be used without an IANA check.')
+            : fail('study-failed', 'Verify schedule columns and order, native interval, instrument, and normalized OHLC columns.')
+      })
+      if (g !== generation || !permitted(event)) return expired()
+      if (!result.ok) return result
+      if (!(await unchanged(a)) || !(await unchanged(b)) || !(await unchanged(c))) { release(event.sender); return changed() }
+      if (!valid()) return expired()
+      return projectedStructure(result.result, p, source)
     } catch {
       return fail('study-failed', 'The local study could not access the selected files or temporary storage.')
     } finally {

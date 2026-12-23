@@ -19,6 +19,7 @@ import { PriceChart } from './price-chart'
 import { PriceHistory } from './price-history'
 import { PropAccounts } from './prop-accounts'
 import { TRADING_WORKSPACE_ROUTE } from './routes'
+import { MarketStructurePanel } from './market-structure-panel'
 import { SessionStudyPanel } from './session-study-panel'
 import { TradingSpecialists } from './specialists'
 
@@ -253,6 +254,7 @@ export default function TradingWorkspace() {
                   </Card>
                 </div>
                 <SessionStudyPanel />
+                <MarketStructurePanel />
                 <TradingSpecialists />
               </>
             )}

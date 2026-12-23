@@ -1,0 +1,8 @@
+# Local chart page replay
+
+In Trading → Price History, first open a bounded historical chart page. Choose **Start page replay** to reset the visible view to its first recorded candle. Use **Next bar**, **Previous bar**, or **Play replay** and its adjustable speed. Pause, reset to the first candle, or explicitly exit to show the full page again.
+
+- Replay advances by recorded candles; it does not fabricate missing bars. Strict-time spacing retains elapsed-time gaps; observed-bar spacing retains its gap markers. The chart, candle/volume scale, coverage count, and deterministic study series are restricted to the revealed prefix; grouped bars use the native input-slot counts.
+- The current data/window must have consistent fixed-duration bar metadata. Unsupported coverage metadata prevents starting replay. Partial buckets remain marked partial. The latest revealed bucket ends at the original page boundary if truncated there.
+- The page is already loaded and may have been viewed previously. This is a **page-local study playback**, not a blind simulator, full-history replay, or backtest. No orders, simulated fills, performance claims, or model calls occur. Existing deterministic indicators are causal; the playback filters their series to revealed timestamps rather than recalculating the backend.
+- Loading a new page or data snapshot ends replay; a pending file operation pauses it. Page navigation is disabled while replaying. Stepping remounts chart viewport/drawing state to avoid retaining stale future plots or hover values. To navigate across pages, exit replay before moving to the next bounded page.

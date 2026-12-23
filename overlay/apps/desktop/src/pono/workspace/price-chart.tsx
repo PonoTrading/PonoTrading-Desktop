@@ -3,6 +3,7 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { type ChartBar, type ChartWindow, type ChartStyle, type DisplayZone, type IndicatorPeriods, PriceChartPlot } from './price-chart-plot'
 
 import { ObservedChart } from './observed-chart'
+import { useChartReplay } from './chart-replay'
 
 type FileGrant = { token: string; name: string; format: 'csv' | 'parquet' }
 type Failure = { ok: false; error: { code: string; message: string } }
@@ -194,6 +195,8 @@ export function PriceChart() {
   const [activity, setActivity] = useState<'pick' | 'load' | 'normalize' | 'metadata' | null>(null)
   const [progress, setProgress] = useState<'indexing' | 'loading' | 'idle'>('idle')
   const busy = Boolean(activity)
+  const replay = useChartReplay(snapshot, busy)
+  const displayed = replay.data
   const [error, setError] = useState<Failure['error'] | null>(null)
   const active = useRef(0)
   const managed = useRef<string | null>(null)
@@ -857,37 +860,50 @@ export function PriceChart() {
         </form>
       )}
       {error && <p role="alert">{error.message}</p>}
-      {snapshot && (
+      {snapshot && displayed && (
         <>
           <div className="pono-chart-provenance">
             <strong>
-              {snapshot.symbol} · {snapshot.source}
+              {displayed.symbol} · {displayed.source}
             </strong>
             <span>
-              {snapshot.bucket_seconds}s bars
-              {snapshot.bucket_seconds !== snapshot.base_seconds ? ` from ${snapshot.base_seconds}s input` : ''} ·{' '}
+              {displayed.bucket_seconds}s bars
+              {displayed.bucket_seconds !== displayed.base_seconds ? ` from ${displayed.base_seconds}s input` : ''} ·{' '}
               {snapshot === demo ? 'Fictional prices' : grant?.name}
             </span>
             <span>
-              {snapshot.coverage.observed_count} of {snapshot.coverage.expected_count} expected input slots observed ·{' '}
-              {snapshot.coverage.missing_count} absent (may include breaks)
+              {displayed.coverage.observed_count} of {displayed.coverage.expected_count} expected input slots observed ·{' '}
+              {displayed.coverage.missing_count} absent (may include breaks)
             </span>
           </div>
           <p>
-            Page window: {pageTime.format(new Date(snapshot.start))} to{' '}
-            {pageTime.format(new Date(snapshot.end_exclusive))} (end excluded).
+            {replay.active ? "Revealed window:" : "Page window:"} {pageTime.format(new Date(displayed.start))} to{' '}
+            {pageTime.format(new Date(displayed.end_exclusive))} (end excluded).
           </p>
-          {request?.indicators && !snapshot.indicators && <p role="status">Indicator results unavailable in this chart response.</p>}
-          {snapshot.bars.length > 0 && <div className="pono-workbench-actions pono-chart-toolbar" aria-label="Chart time spacing">
+          {request?.indicators && !displayed.indicators && <p role="status">Indicator results unavailable in this chart response.</p>}
+          <div className="pono-workbench-actions pono-chart-toolbar" aria-label="Historical page replay">
+            {!replay.active ? <button type="button" className={action} disabled={busy || !replay.available} onClick={replay.start}>Start page replay</button> : <>
+              <button type="button" className={action} disabled={busy || replay.active.count <= 1} onClick={() => replay.step(-1)}>Previous bar</button>
+              <button type="button" className={action} disabled={busy || replay.active.count >= snapshot.bars.length} onClick={() => replay.step(1)}>Next bar</button>
+              <button type="button" className={action} disabled={busy || replay.active.count >= snapshot.bars.length} onClick={replay.toggle}>{replay.active.playing ? 'Pause replay' : 'Play replay'}</button>
+              <label>Replay speed <select value={replay.active.delay} onChange={event => replay.speed(Number(event.target.value))}>
+                <option value={1600}>Slow</option><option value={800}>Normal</option><option value={250}>Fast</option>
+              </select></label>
+              <button type="button" className={action} onClick={replay.reset}>Reset replay</button>
+              <button type="button" className={action} onClick={replay.exit}>Exit replay (show full page)</button>
+            </>}
+          </div>
+          {replay.active && <p role="status">Page-local study playback: {replay.active.count} revealed bars. Advances to the next recorded candle, preserving timestamps and gaps. Coverage and studies reflect only the revealed prefix. Drawings and viewport reset when stepping. No simulated trades or fills.</p>}
+          {displayed.bars.length > 0 && <div className="pono-workbench-actions pono-chart-toolbar" aria-label="Chart time spacing">
             <button type="button" className={action} aria-pressed={renderer === 'strict'} onClick={() => setRenderer('strict')}>Strict-time chart</button>
             <button type="button" className={action} aria-pressed={renderer === 'observed'} onClick={() => setRenderer('observed')}>Observed bars (gaps compressed)</button>
           </div>}
-          {snapshot.bars.length ? renderer === 'observed' ? (
-            <ObservedChart data={snapshot} zone={zone} setZone={setZone} />
+          {displayed.bars.length ? renderer === 'observed' ? (
+            <ObservedChart key={replay.active ? displayed.end_exclusive : "full-page"} data={displayed} zone={zone} setZone={setZone} />
           ) : (
             <PriceChartPlot
-              key={`${snapshot.symbol}:${snapshot.start}:${snapshot.end_exclusive}:${snapshot.bucket_seconds}:${snapshot.source}`}
-              data={snapshot}
+              key={`${replay.active ? "replay" : "full"}:${displayed.symbol}:${displayed.start}:${displayed.end_exclusive}:${displayed.bucket_seconds}:${displayed.source}`}
+              data={displayed}
               style={style}
               setStyle={setStyle}
               zone={zone}
@@ -901,7 +917,7 @@ export function PriceChart() {
               <button
                 className={action}
                 type="button"
-                disabled={busy || !previous.length}
+                disabled={busy || !!replay.active || !previous.length}
                 onClick={() => void load({ ...request, start: previous[previous.length - 1] }, previous.slice(0, -1))}
               >
                 Earlier page
@@ -909,7 +925,7 @@ export function PriceChart() {
               <button
                 className={action}
                 type="button"
-                disabled={busy || !snapshot.next_start}
+                disabled={busy || !!replay.active || !snapshot.next_start}
                 onClick={() => {
                   if (snapshot.next_start)
                     void load({ ...request, start: snapshot.next_start }, [...previous, request.start])
