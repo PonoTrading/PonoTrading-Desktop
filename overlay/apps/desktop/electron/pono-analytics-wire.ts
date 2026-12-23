@@ -13,6 +13,8 @@ const count = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) &
 const numberString = (v: unknown): v is string => typeof v === 'string' && decimal.test(v)
 const label = (v: unknown, max: number) => typeof v === 'string' && v.length <= max && !/[\u0000-\u001f\u007f]/.test(v)
 const currency = (v: unknown) => typeof v === 'string' && /^[A-Z]{3}$/.test(v)
+const identityKey = (v: unknown): v is string => typeof v === 'string' &&
+  /^(?:unknown|nt8:[A-Za-z0-9][A-Za-z0-9_.:-]{0,79})?$/.test(v)
 const object = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v)
 const fields = (keys: string[], row: Row) => Object.fromEntries(keys.map(key => [key, row[key]]))
 
@@ -21,21 +23,22 @@ export function analyticsWire(kind: string, result: Row): Row | null {
   if (kind === 'trade') {
     const rows = result.groups
     if (result.mode !== 'trade' || !Array.isArray(rows) || rows.length > 200) return null
-    const decimalKeys = ['win_rate', 'gross_pnl', 'fees', 'net_pnl', 'gross_expectancy', 'net_expectancy', 'max_drawdown']
+    const decimalKeys = ['win_rate', 'gross_pnl', 'fees', 'net_pnl', 'gross_expectancy', 'net_expectancy']
     const countKeys = ['count', 'wins', 'losses', 'breakeven', 'equity_point_count']
     const groups: TradeGroup[] = []
     for (const row of rows) {
-      if (!object(row) || !currency(row.currency) || !label(row.account, 120) ||
+      if (!object(row) || !currency(row.currency) || !label(row.account, 120) || !identityKey(row.identity) ||
           !decimalKeys.every(key => numberString(row[key])) || !countKeys.every(key => count(row[key])) ||
           !(row.profit_factor === null || numberString(row.profit_factor)) ||
-          !Array.isArray(row.equity) || row.equity.length > 100) return null
+          !Array.isArray(row.equity) || row.equity.length > 100 ||
+          (row.identity === 'unknown' ? row.max_drawdown !== null || row.equity_point_count !== 0 || row.equity.length !== 0 : !numberString(row.max_drawdown))) return null
       const equity: EquityPoint[] = []
       for (const point of row.equity) {
         if (!Array.isArray(point) || point.length !== 3 || typeof point[0] !== 'string' ||
             !stamp.test(point[0]) || !numberString(point[1]) || !numberString(point[2])) return null
         equity.push([point[0], point[1], point[2]])
       }
-      groups.push({ ...fields(['account', 'currency', 'profit_factor', ...decimalKeys, ...countKeys], row), equity })
+      groups.push({ ...fields(['account', 'currency', 'identity', 'profit_factor', 'max_drawdown', ...decimalKeys, ...countKeys], row), equity })
     }
     return { version: 1, mode: 'trade', groups }
   }
@@ -69,15 +72,15 @@ const monthPattern = /^\d{4}-(?:0[1-9]|1[0-2])$/
 export function calendarArgs(raw: unknown) {
   if (!object(raw) || typeof raw.month !== 'string' || !monthPattern.test(raw.month) ||
       (raw.basis !== 'UTC' && raw.basis !== 'ET')) return null
-  const { month, basis, day, account, currency: unit, offset } = raw
+  const { month, basis, day, account, currency: unit, offset, identity = '' } = raw
   if (day === undefined) {
     if (Object.keys(raw).some(key => !['month', 'basis'].includes(key))) return null
     return { month, basis }
   }
-  if (Object.keys(raw).some(key => !['month', 'basis', 'day', 'account', 'currency', 'offset'].includes(key)) ||
+  if (Object.keys(raw).some(key => !['month', 'basis', 'day', 'account', 'currency', 'offset', 'identity'].includes(key)) ||
       !ledgerDate(day) || !day.startsWith(month + '-') || typeof account !== 'string' || !label(account, 120) ||
-      typeof unit !== 'string' || !currency(unit) || typeof offset !== 'number' || !count(offset) || offset > 0x7fffffff) return null
-  return { month, basis, day, account, currency: unit, offset }
+      !identityKey(identity) || typeof unit !== 'string' || !currency(unit) || typeof offset !== 'number' || !count(offset) || offset > 0x7fffffff) return null
+  return { month, basis, day, account, currency: unit, offset, identity }
 }
 
 function calendarTotals(value: unknown): Row | null {
@@ -90,7 +93,7 @@ export function calendarWire(raw: Row, args: NonNullable<ReturnType<typeof calen
   const result = fields(['version', 'mode', 'month', 'basis'], raw)
   if (args.day !== undefined) {
     if (raw.day !== args.day || raw.account !== args.account || raw.currency !== args.currency ||
-        raw.offset !== args.offset || typeof raw.has_more !== 'boolean' ||
+        raw.identity !== args.identity || raw.offset !== args.offset || typeof raw.has_more !== 'boolean' ||
         !Array.isArray(raw.trades) || raw.trades.length > 25) return null
     const totals = calendarTotals(raw.totals)
     if (!totals) return null
@@ -102,12 +105,12 @@ export function calendarWire(raw: Row, args: NonNullable<ReturnType<typeof calen
           !['quantity', 'gross', 'fees', 'net'].every(k => numberString(row[k]))) return null
       trades.push(fields(['timestamp', 'symbol', 'side', 'quantity', 'gross', 'fees', 'net', 'notes'], row))
     }
-    return { ...result, ...fields(['day', 'account', 'currency', 'offset', 'has_more'], raw), totals, trades }
+    return { ...result, ...fields(['day', 'account', 'currency', 'identity', 'offset', 'has_more'], raw), totals, trades }
   }
   if (!Array.isArray(raw.groups) || raw.groups.length > 100) return null
   const groups: Row[] = []
   for (const group of raw.groups) {
-    if (!object(group) || !label(group.account, 120) || !currency(group.currency) ||
+    if (!object(group) || !label(group.account, 120) || !currency(group.currency) || !identityKey(group.identity) ||
         !Array.isArray(group.days) || group.days.length > 31) return null
     const totals = calendarTotals(group.totals)
     if (!totals) return null
@@ -118,7 +121,7 @@ export function calendarWire(raw: Row, args: NonNullable<ReturnType<typeof calen
       if (!dayTotals) return null
       days.push({ day: day.day, ...dayTotals })
     }
-    groups.push({ account: group.account, currency: group.currency, totals, days })
+    groups.push({ account: group.account, currency: group.currency, identity: group.identity, totals, days })
   }
   return { ...result, groups }
 }

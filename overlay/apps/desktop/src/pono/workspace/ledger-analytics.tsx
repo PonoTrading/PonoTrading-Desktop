@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { JournalCalendar } from './journal-calendar'
+import { JournalCalendar, sourceLabel } from './journal-calendar'
 
 type Kind = 'journal' | 'expenses'
 type Totals = { currency: string; label?: string; count: number; income: string; expenses: string; net: string }
 type Trade = {
-  currency: string; account: string; count: number; wins: number; losses: number; breakeven: number
+  currency: string; account: string; identity?: string; count: number; wins: number; losses: number; breakeven: number
   win_rate: string; gross_pnl: string; fees: string; net_pnl: string; gross_expectancy: string; net_expectancy: string
-  profit_factor: string | null; max_drawdown: string; equity_point_count: number; equity: [string, string, string][]
+  profit_factor: string | null; max_drawdown: string | null; equity_point_count: number; equity: [string, string, string][]
 }
 type DateRange = { start?: string; end?: string }
 type ReportRange = { start: string | null; end: string | null }
@@ -105,10 +105,10 @@ export function LedgerAnalytics() {
     {message && <p role="alert">{message}</p>}
     {result?.mode === 'trade' && (trade ? <>
       <h4>Closed trade report</h4>
-      <p>Account and currency are separate. Rows with no account label are unassigned, not a verified account history.</p>
+      <p>Verified NinjaTrader source accounts and currencies are separate. Manual and other unverified rows are label groups, not proof of account identity.</p>
       <label>Account and currency <select value={group} onChange={event => setGroup(Number(event.target.value))}>
-        {result.groups.map((row, index) => <option key={JSON.stringify([row.account, row.currency])} value={index}>
-          {row.account || 'Unassigned'} · {row.currency}
+        {result.groups.map((row, index) => <option key={JSON.stringify([row.account, row.currency, row.identity])} value={index}>
+          {row.account || 'Unassigned'} · {row.currency} · {sourceLabel(row.identity)}
         </option>)}
       </select></label>
       <dl>
@@ -117,11 +117,12 @@ export function LedgerAnalytics() {
         <dt>Gross P/L / fees / net P/L</dt><dd>{trade.gross_pnl} / {trade.fees} / {trade.net_pnl} {trade.currency}</dd>
         <dt>Gross / net expectancy per trade</dt><dd>{trade.gross_expectancy} / {trade.net_expectancy} {trade.currency}</dd>
         <dt>Net profit factor</dt><dd>{trade.profit_factor ?? 'Undefined: no losing trades'}</dd>
-        <dt>Maximum realized drawdown</dt><dd>{trade.max_drawdown} {trade.currency}</dd>
+        <dt>Maximum realized drawdown</dt><dd>{trade.identity === 'unknown'
+          ? 'Not shown: source identity unknown' : `${trade.max_drawdown} ${trade.currency}`}</dd>
       </dl>
       <p>Equity is cumulative net P/L from zero, not an account balance. Trades closed at the same timestamp
-        are grouped; the sequence within that timestamp is unknown. Drawdown uses realized P/L only.</p>
-      <details>
+        are grouped; the sequence within that timestamp is unknown. Drawdown uses realized P/L only. For local label groups, it describes that group, not necessarily one broker account.</p>
+      {trade.identity !== 'unknown' && <details>
         <summary>UTC equity history ({trade.equity.length} shown of {trade.equity_point_count} points)</summary>
         <div className="pono-workbench-table-wrap"><table className="pono-workbench-table">
           <thead><tr><th>Close (UTC)</th><th>Net equity</th><th>Drawdown</th></tr></thead>
@@ -129,7 +130,7 @@ export function LedgerAnalytics() {
             <td>{time}</td><td>{equity}</td><td>{drawdown}</td>
           </tr>)}</tbody>
         </table></div>
-      </details>
+      </details>}
     </> : <p>No closed trades in this workspace.</p>)}
     {result?.mode === 'ledger' && <>
       <h4>Business ledger report</h4>

@@ -1,6 +1,7 @@
 import csv
 import hashlib
 import json
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -32,14 +33,61 @@ class NT8Import(unittest.TestCase):
             writer.writerows(rows)
         return path
 
-    def run_tool(self, command, selected=None, *, options=OPTIONS, want=0):
-        scope = ['--data-root', str(self.root / 'store'), '--account-id', 'local', '--workspace-id', 'testing']
-        args = [command, '--kind', 'trade']
+    def run_tool(self, command, selected=None, *, options=OPTIONS, want=0, flags=(), workspace='testing'):
+        scope = ['--data-root', str(self.root / 'store'), '--account-id', 'local', '--workspace-id', workspace]
+        args = [command, '--kind', 'trade', *flags]
         if selected:
             args += ['--file', str(selected), '--origin', 'local', '--nt8-options', json.dumps(options)]
         result = subprocess.run([sys.executable, str(SCRIPT), *scope, *args], text=True, capture_output=True)
         self.assertEqual(result.returncode, want, result.stderr)
         return result.stderr if want else json.loads(result.stdout)
+
+    def test_analytics_source_identity_and_legacy_recovery(self):
+        for namespace, profit in [('alpha', '100'), ('beta', '-100')]:
+            b = list(BASE)
+            b[2], b[9] = 'SIM', profit
+            p = self.put([tuple(b) + ('same',)])
+            options = {**OPTIONS, 'namespace': namespace, 'zone': 'UTC'}
+            self.assertEqual(self.run_tool('import-csv', p, options=options)['imported'], 1)
+            self.assertEqual(self.run_tool('import-csv', p, options=options)['duplicates'], 1)
+        def analytics():
+            return {g['identity']: g for g in self.run_tool('analytics')['groups']}
+        groups = analytics()
+        self.assertEqual([(groups[k]['net_pnl'], groups[k]['max_drawdown']) for k in ('nt8:alpha','nt8:beta')],
+                         [('100','0'),('-100','100')])
+        month = ('--month','2026-12','--basis','UTC')
+        for key, amount in [('nt8:alpha','100'),('nt8:beta','-100')]:
+            day = self.run_tool('calendar', flags=(*month,'--day','2026-12-22','--account-label','SIM',
+                                                 '--currency','USD','--identity',key))
+            self.assertEqual([r['net'] for r in day['trades']], [amount])
+        self.assertEqual(len(self.run_tool('calendar', flags=month)['groups']), 2)
+        self.assertEqual(self.run_tool('calendar', flags=month, workspace='other')['groups'], [])
+        native_db = next((self.root / 'store').glob('*.sqlite3'))
+        # Portable CSV keeps the external IDs, but deliberately omits trusted
+        # source provenance. A cross-workspace restore must not guess accounts.
+        export = self.root / 'portable.csv'
+        self.assertEqual(self.run_tool('export-csv', flags=('--file', str(export)))['exported'], 2)
+        self.assertEqual(self.run_tool('import-csv', flags=('--file', str(export), '--origin', 'local'),
+                                       workspace='restored')['imported'], 2)
+        restored = self.run_tool('analytics', workspace='restored')['groups']
+        self.assertEqual(len(restored), 1)
+        self.assertEqual((restored[0]['identity'], restored[0]['net_pnl'], restored[0]['count']), ('unknown', '0', 2))
+        self.assertIsNone(restored[0]['max_drawdown'])
+        self.assertEqual(restored[0]['equity'], [])
+        # Simulate rows predating the source-account stamp and one renamed legacy label.
+        with sqlite3.connect(native_db) as db:
+            for id_, body, source in db.execute('SELECT id,body,source FROM entries').fetchall():
+                source, body = json.loads(source), json.loads(body)
+                provenance = source['provider_provenance']
+                del provenance['source_account']
+                if provenance['settings']['namespace'] == 'beta':
+                    body['account'] = 'Changed'
+                db.execute('UPDATE entries SET body=?,source=? WHERE id=?',(json.dumps(body),json.dumps(source),id_))
+        self.assertEqual(set(analytics()), {'nt8:alpha','unknown'})
+        self.assertEqual(analytics()['unknown']['account'], 'Changed')
+        self.assertIsNone(analytics()['unknown']['max_drawdown'])
+        self.assertEqual(analytics()['unknown']['equity'], [])
+        self.assertEqual(analytics()['unknown']['equity_point_count'], 0)
 
     def test_cross_kind_windows_ctime_and_same_kind_mutations(self):
         sys.path.insert(0, str(SCRIPT.parent))

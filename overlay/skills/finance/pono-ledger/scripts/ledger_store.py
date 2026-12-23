@@ -417,7 +417,7 @@ def nt8_rows(path, settings):
             except (ValueError, OverflowError) as err:
                 raise ValueError(f'CSV row {reader.line_num}: {err}') from err
             metadata = {'provider': 'nt8-trades', 'sha256': checksum, 'line': reader.line_num,
-                        'stable_id': stable_id, 'reported_trade_number': raw.get('trade number', '')[:120],
+                        'stable_id': stable_id, 'source_account': body['account'], 'reported_trade_number': raw.get('trade number', '')[:120],
                         'raw_entry_time': raw['entry time'][:120], 'raw_exit_time': raw['exit time'][:120],
                         'raw_profit': raw['profit'][:120], 'raw_commission': raw['commission'][:120],
                         'raw_fees': {key: raw[key][:120] for key in nt8.ITEMIZED if key in raw},
@@ -541,6 +541,7 @@ def main():
             p.add_argument('--basis', choices=('UTC', 'ET'), required=True)
             p.add_argument('--day')
             p.add_argument('--account-label')
+            p.add_argument('--identity', default='')
             p.add_argument('--currency')
             p.add_argument('--offset', type=int, default=0)
         if action == 'list':
@@ -563,7 +564,7 @@ def main():
         if a.command == 'calendar':
             from ledger_analytics import read_report
             print(stable(read_report(a.data_root, a.account_id, a.workspace_id, a.kind,
-                                     calendar=(a.month, a.basis, a.day, a.account_label, a.currency, a.offset))))
+                                     calendar=(a.month, a.basis, a.day, a.account_label, a.currency, a.offset, a.identity))))
             return
         if a.command == 'analytics':
             from ledger_analytics import read_report

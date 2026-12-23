@@ -3,12 +3,12 @@ import { type FormEvent, useEffect, useRef, useState } from 'react'
 type Basis = 'UTC' | 'ET'
 type Scope = { available: boolean; generation: number }
 type Totals = { count: number; gross: string; fees: string; net: string }
-type Group = { account: string; currency: string; totals: Totals; days: (Totals & { day: string })[] }
+type Group = { account: string; currency: string; identity?: string; totals: Totals; days: (Totals & { day: string })[] }
 type Month = { month: string; basis: Basis; groups: Group[] }
 type Request = { month: string; basis: Basis } |
-  { month: string; basis: Basis; day: string; account: string; currency: string; offset: number }
+  { month: string; basis: Basis; day: string; account: string; currency: string; identity?: string; offset: number }
 type Day = {
-  day: string; account: string; currency: string; offset: number; has_more: boolean; totals: Totals
+  day: string; account: string; currency: string; identity?: string; offset: number; has_more: boolean; totals: Totals
   trades: { timestamp: string; symbol: string; side: string; quantity: string; gross: string; fees: string; net: string; notes: string }[]
 }
 type CalendarBridge = {
@@ -17,6 +17,12 @@ type CalendarBridge = {
   ponoStoreAnalytics(input: { scopeGeneration: number; kind: 'journal'; calendar: Request }): Promise<
     { ok: true; result: Month | Day } | { ok: false; error: { message: string } }
   >
+}
+
+export function sourceLabel(identity?: string) {
+  if (identity === 'unknown') return 'NinjaTrader source unknown; label only'
+  if (identity?.startsWith('nt8:')) return 'NinjaTrader: ' + identity.slice(4)
+  return 'Local account label only'
 }
 
 function monthDays(month: string) {
@@ -83,7 +89,7 @@ export function JournalCalendar() {
   const selectDay = (date: string, offset = 0) => {
     if (view && group) void run({
       month: view.month, basis: view.basis, day: date,
-      account: group.account, currency: group.currency, offset
+      account: group.account, currency: group.currency, ...(group.identity ? { identity: group.identity } : {}), offset
     })
   }
 
@@ -107,8 +113,8 @@ export function JournalCalendar() {
         <label>Review account and currency <select value={selected} disabled={busy} onChange={e => {
           setDay(null); setSelected(Number(e.target.value))
         }}>
-          {view.groups.map((g, i) => <option key={JSON.stringify([g.account, g.currency])} value={i}>
-            {g.account || 'Unassigned'} · {g.currency}
+          {view.groups.map((g, i) => <option key={JSON.stringify([g.account, g.currency, g.identity])} value={i}>
+            {g.account || 'Unassigned'} · {g.currency} · {sourceLabel(g.identity)}
           </option>)}
         </select></label>
         <p>Month: {group.totals.count} closes · {group.totals.gross} gross · {group.totals.fees} fees · {group.totals.net} net {group.currency}</p>
@@ -126,7 +132,7 @@ export function JournalCalendar() {
       </>}
     </>}
     {day && <section aria-label="Journal day details">
-      <h5>{day.day} · {day.account || 'Unassigned'} · {day.currency}</h5>
+      <h5>{day.day} · {day.account || 'Unassigned'} · {day.currency} · {sourceLabel(day.identity)}</h5>
       <p>Day total: {day.totals.count} closes · {day.totals.gross} gross · {day.totals.fees} fees · {day.totals.net} net.</p>
       <p>Individual close times below are shown in UTC.</p>
       <div className="pono-workbench-table-wrap"><table className="pono-workbench-table">

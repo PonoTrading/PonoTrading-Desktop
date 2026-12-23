@@ -18,4 +18,6 @@ A disposable OS user and distinct **both** Electron user data and Hermes home ar
 - The broker catalog should be disconnected until explicitly configured and authorized. Confirm native draft fields and permitted capabilities with mock tools, then validate each provider only with a test account and user approval. Vendor terms and client eligibility still apply.
 - Check current Windows native titlebar controls and gateway ownership/disabled-state preservation separately from the data fixtures. See [gateway startup review](windows-gateway-startup-identity.md). Do not change a shared service or protocol identity as a side effect of QA.
 
+In a separate in-place upgrade fixture, record a synthetic prop fee or payout and match it to a business ledger row; verify that the same scoped database retains this relationship after upgrading. Separate prop JSON and ledger CSV exports deliberately omit cash-link metadata and detailed import provenance; they are not a full workspace backup. Test portable transfers separately and do not copy an active database as a backup.
+
 Repeat on each native platform; a Linux source build does not establish Windows or macOS installer operation. Signing/notarization, upgrade/data retention, and actual public GitHub release artifacts require separate verification and deliberate release authorization.

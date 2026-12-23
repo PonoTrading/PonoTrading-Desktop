@@ -8,10 +8,10 @@ it('shows calendar gaps and reads only the explicitly selected account/currency 
   const totals = { count: 1, gross: '10.20', fees: '0.15', net: '10.05' }
   const run = vi.fn().mockResolvedValueOnce({ ok: true, result: {
     month: '2026-03', basis: 'ET', groups: [
-      { account: 'SIM', currency: 'USD', totals, days: [{ day: '2026-03-08', ...totals }] }
+      { account: 'SIM', currency: 'USD', identity: 'nt8:alpha', totals, days: [{ day: '2026-03-08', ...totals }] }
     ]
   } }).mockResolvedValueOnce({ ok: true, result: {
-    day: '2026-03-08', account: 'SIM', currency: 'USD', offset: 0, totals, has_more: false,
+    day: '2026-03-08', account: 'SIM', currency: 'USD', identity: 'nt8:alpha', offset: 0, totals, has_more: false,
     trades: [{ timestamp: '2026-03-08T14:00:00.000000+00:00', symbol: 'MNQ', side: 'long', quantity: '1',
       gross: '10.20', fees: '0.15', net: '10.05', notes: 'Synthetic decision note' }]
   } })
@@ -32,7 +32,7 @@ it('shows calendar gaps and reads only the explicitly selected account/currency 
   fireEvent.click(screen.getByRole('button', { name: '2026-03-08' }))
   await screen.findByText('Synthetic decision note')
   expect(run).toHaveBeenLastCalledWith({ scopeGeneration: 2, kind: 'journal', calendar: {
-    month: '2026-03', basis: 'ET', day: '2026-03-08', account: 'SIM', currency: 'USD', offset: 0
+    month: '2026-03', basis: 'ET', day: '2026-03-08', account: 'SIM', currency: 'USD', identity: 'nt8:alpha', offset: 0
   } })
 })
 

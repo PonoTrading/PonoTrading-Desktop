@@ -302,7 +302,7 @@ export function registerPonoStoreIpc(
       fields.push('--month=' + calendar.month, '--basis=' + calendar.basis)
       if (calendar.day !== undefined) {
         fields.push('--day=' + calendar.day, '--account-label=' + calendar.account,
-          '--currency=' + calendar.currency, '--offset=' + calendar.offset)
+          '--currency=' + calendar.currency, '--offset=' + calendar.offset, '--identity=' + calendar.identity)
       }
     }
     if (command === 'analytics') {

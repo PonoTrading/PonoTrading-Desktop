@@ -17,6 +17,27 @@ def composed(value):
     return decimal_string(value.quantize(Decimal('0.00000001')))
 
 
+def trade_identity(row, body):
+    from ledger_store import digest
+    from nt8_trades import raw_identity, NAMESPACE
+
+    source = json.loads(row['source'], object_pairs_hook=reject_json_keys)
+    provenance = source.get('provider_provenance', {})
+    external = source.get('external_id', '')
+    if provenance.get('provider') == 'nt8-trades':
+        ns = provenance.get('settings', {}).get('namespace')
+        segment = provenance.get('stable_id')
+        original = provenance.get('source_account', body['account'])
+        if (isinstance(ns, str) and NAMESPACE.fullmatch(ns) and isinstance(segment, str) and segment
+                and isinstance(original, str) and original
+                and raw_identity(digest, original, ns, segment) == external):
+            return original, body['currency'], 'nt8:' + ns
+        return body['account'], body['currency'], 'unknown'
+    if isinstance(external, str) and re.fullmatch(r'nt8:[0-9a-f]{64}', external):
+        return body['account'], body['currency'], 'unknown'
+    return body['account'], body['currency'], ''
+
+
 def trade_bucket():
     return dict(count=0, wins=0, losses=0, gross=ZERO, fees=ZERO, net=ZERO, gains=ZERO, loss=ZERO,
                 equity=ZERO, high=ZERO, maxdd=ZERO, timeline=deque(maxlen=EQUITY_LIMIT), time=None,
@@ -71,7 +92,7 @@ def analyze(db, kind, start=None, end=None):
     trade = kind == 'trade'
     trades = {}
     groups, days, categories = {}, {}, {}
-    query = ("SELECT kind,occurrence,body FROM entries WHERE kind = 'trade'" if trade
+    query = ("SELECT kind,occurrence,body,source FROM entries WHERE kind = 'trade'" if trade
              else "SELECT kind,occurrence,body FROM entries WHERE kind IN ('expense','income')")
     args = []
     if start is not None:
@@ -91,7 +112,7 @@ def analyze(db, kind, start=None, end=None):
                 raise ValueError('Local ledger has a mismatched stored date or realized timestamp')
             currency = body['currency']
             if trade:
-                bucket = checked_bucket(trades, (body['account'], currency), trade_bucket, 200)
+                bucket = checked_bucket(trades, trade_identity(row, body), trade_bucket, 200)
                 if bucket['time'] is not None and bucket['time'] != when:
                     close_step(bucket)
                 bucket['time'] = when
@@ -123,25 +144,27 @@ def analyze(db, kind, start=None, end=None):
                         by_category=[dict(currency=c, label=k, **tally(b)) for (c, k), b in sorted(categories.items())])
 
         results = []
-        for (account, currency), b in sorted(trades.items()):
+        for (account, currency, identity), b in sorted(trades.items()):
             close_step(b)
             n = b['count']
             # Per-group series are capped, with an explicit full-history point
             # count; exact metrics and maximum drawdown still use all rows.
             results.append(dict(
-                account=account, currency=currency, count=n, wins=b['wins'], losses=b['losses'],
+                account=account, currency=currency, identity=identity, count=n, wins=b['wins'], losses=b['losses'],
                 breakeven=n-b['wins']-b['losses'], win_rate=composed(Decimal(b['wins']) / n),
                 gross_pnl=decimal_string(b['gross']), fees=decimal_string(b['fees']), net_pnl=decimal_string(b['net']),
                 gross_expectancy=composed(b['gross'] / n), net_expectancy=composed(b['net'] / n),
                 profit_factor=composed(b['gains'] / b['loss']) if b['loss'] else None,
-                max_drawdown=decimal_string(b['maxdd']), equity_point_count=b['points'], equity=list(b['timeline'])))
+                max_drawdown=None if identity == 'unknown' else decimal_string(b['maxdd']),
+                equity_point_count=0 if identity == 'unknown' else b['points'],
+                equity=[] if identity == 'unknown' else list(b['timeline'])))
         return dict(version=1, mode='trade', groups=results)
 
 
 CALENDAR_PAGE = 25
 
 
-def calendar_config(month, basis, day=None, account=None, currency=None, offset=0):
+def calendar_config(month, basis, day=None, account=None, currency=None, offset=0, identity=''):
     if not isinstance(month, str) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}', month):
         raise ValueError('Journal calendar requires YYYY-MM')
     start = date.fromisoformat(month + '-01')
@@ -154,7 +177,11 @@ def calendar_config(month, basis, day=None, account=None, currency=None, offset=
         zone = timezone.utc if basis == 'UTC' else ZoneInfo('America/New_York')
     except ZoneInfoNotFoundError as err:
         raise ValueError('Eastern Time zone data is unavailable; choose UTC or install Python tzdata') from err
+    if not re.fullmatch(r'(?:unknown|nt8:[A-Za-z0-9][A-Za-z0-9_.:-]{0,79})?', identity):
+        raise ValueError('Invalid journal source identity')
     if day is None:
+        if identity:
+            raise ValueError('Source selection applies to day details only')
         if account is not None or currency is not None or offset != 0:
             raise ValueError('Day details require a day, account label and currency')
     else:
@@ -170,7 +197,7 @@ def calendar_config(month, basis, day=None, account=None, currency=None, offset=
     return start, end, zone
 
 
-def analyze_calendar(db, month, basis, day, account, currency, offset, window):
+def analyze_calendar(db, month, basis, day, account, currency, offset, identity, window):
     start, end, zone = window
     def utc_boundary(label):
         return datetime.combine(label, time.min, zone).astimezone(timezone.utc).isoformat(timespec='microseconds')
@@ -191,7 +218,7 @@ def analyze_calendar(db, month, basis, day, account, currency, offset, window):
 
     selected_total = bucket()
     rows = () if db is None else db.execute(
-        "SELECT occurrence,body FROM entries WHERE kind='trade' AND occurrence>=? AND occurrence<? ORDER BY occurrence,id",
+        "SELECT occurrence,body,source FROM entries WHERE kind='trade' AND occurrence>=? AND occurrence<? ORDER BY occurrence,id",
         (utc_boundary(start), utc_boundary(end)))
     with localcontext() as ctx:
         ctx.prec = 64
@@ -201,10 +228,10 @@ def analyze_calendar(db, month, basis, day, account, currency, offset, window):
             if when != row['occurrence']:
                 raise ValueError('Local journal has a mismatched realized timestamp')
             label = datetime.fromisoformat(when).astimezone(zone).date().isoformat()
-            key = (raw['account'], raw['currency'])
+            key = trade_identity(row, raw)
             gross, fees = Decimal(raw['gross_pnl']), Decimal(raw['fees'])
             if day is not None:
-                if key != (account, currency):
+                if key != (account, currency, identity):
                     continue
                 tally(selected_total, gross, fees)
                 if offset <= detail_total < offset + CALENDAR_PAGE:
@@ -217,12 +244,12 @@ def analyze_calendar(db, month, basis, day, account, currency, offset, window):
                 tally(days.setdefault(label, bucket()), gross, fees)
         result = dict(version=1, mode='journal-calendar', month=month, basis=basis)
         if day is not None:
-            return dict(result, day=day, account=account, currency=currency, offset=offset,
+            return dict(result, day=day, account=account, currency=currency, identity=identity, offset=offset,
                         totals=totals(selected_total), trades=details, has_more=offset+len(details)<detail_total)
         return dict(result, groups=[
-            dict(account=a, currency=c, totals=totals(total),
+            dict(account=a, currency=c, identity=identity_key, totals=totals(total),
                  days=[dict(day=d, **totals(b)) for d, b in sorted(days.items())])
-            for (a, c), (total, days) in sorted(summary.items())])
+            for (a, c, identity_key), (total, days) in sorted(summary.items())])
 
 
 def read_report(root, account, workspace, kind, start=None, end=None, calendar=None):

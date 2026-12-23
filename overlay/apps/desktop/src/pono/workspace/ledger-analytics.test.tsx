@@ -51,3 +51,29 @@ it('applies inclusive business dates only to the ledger and labels exact coverag
   await screen.findByText(/Report coverage: 2026-01-01 through 2026-01-31/)
   expect(screen.queryByText('All dates')).toBeNull()
 })
+
+it('keeps same-label NinjaTrader groups distinct and omits unknown-source drawdown', async () => {
+  const base = { account: 'SIM', currency: 'USD', count: 1, wins: 0, losses: 1, breakeven: 0,
+    win_rate: '0', gross_pnl: '-100', fees: '0', net_pnl: '-100', gross_expectancy: '-100',
+    net_expectancy: '-100', profit_factor: '0', max_drawdown: '100', equity_point_count: 1,
+    equity: [['2026-12-22T15:00:00.000000+00:00', '-100', '100']] }
+  vi.stubGlobal('hermesDesktop', {
+    ponoStoreScope: async () => ({ available: true, mode: 'local', generation: 4 }),
+    onPonoStoreScopeChanged: () => () => {},
+    ponoStoreAnalytics: async () => ({ ok: true, result: { mode: 'trade', groups: [
+      { ...base, identity: 'nt8:alpha', net_pnl: '100', max_drawdown: '0' },
+      { ...base, identity: 'nt8:beta' },
+      { ...base, identity: 'unknown', max_drawdown: null, equity: [], equity_point_count: 0 }
+    ] } })
+  })
+  render(<LedgerAnalytics />)
+  await screen.findByText('Local profile workspace')
+  fireEvent.click(screen.getByRole('button', { name: 'Analyze closed trades' }))
+  await screen.findByRole('option', { name: 'SIM · USD · NinjaTrader: alpha' })
+  expect(screen.getByRole('option', { name: 'SIM · USD · NinjaTrader: beta' })).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('Account and currency'), { target: { value: '1' } })
+  expect(screen.getByText('100 USD')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('Account and currency'), { target: { value: '2' } })
+  expect(screen.getByText('Not shown: source identity unknown')).toBeTruthy()
+  expect(screen.queryByText(/UTC equity history/)).toBeNull()
+})
