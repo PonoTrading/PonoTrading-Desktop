@@ -6,6 +6,8 @@ import os
 import re
 import sqlite3
 import stat
+import sys
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime, timedelta
@@ -95,7 +97,7 @@ def relationships(book, name):
     return out
 
 
-def worksheet(book, sheet, expected_system):
+def workbook_parts(book):
     # Check conventional package path and explicitly resolve workbook relation.
     root = xml_root(book, 'xl/workbook.xml')
     if root.tag != NS + 'workbook':
@@ -107,29 +109,44 @@ def worksheet(book, sheet, expected_system):
     if date1904 not in ('0', '1', 'true', 'false'):
         raise ValueError('Invalid workbook date system')
     system = '1904' if date1904 in ('1', 'true') else '1900'
-    if expected_system is not None and system != expected_system:
-        raise ValueError('Declared Excel date system disagrees with workbook metadata')
     relations = relationships(book, 'xl/_rels/workbook.xml.rels')
-    matches = [s for s in root.findall(NS + 'sheets/' + NS + 'sheet') if s.get('name') == sheet]
-    if len(matches) != 1:
-        raise ValueError('Choose an exact, unique worksheet name')
-    target, kind = relations.get(matches[0].get('{' + DOC_REL + '}id'), ('', ''))
-    if kind != DOC_REL + '/worksheet':
-        raise ValueError('Selected worksheet relationship is invalid')
     def member(target):
         name = target[1:] if target.startswith('/') else 'xl/' + target
         if not re.fullmatch(r'xl/[A-Za-z0-9_. /-]+\.xml', name) or '..' in PurePosixPath(name).parts:
             raise ValueError('Unsupported workbook member path')
         return name
+    sheets = {}
+    for entry in root.findall(NS + 'sheets/' + NS + 'sheet'):
+        target, kind = relations.get(entry.get('{' + DOC_REL + '}id'), ('', ''))
+        if kind != DOC_REL + '/worksheet':
+            continue
+        name = entry.get('name', '')
+        if not safe_label(name, 31) or name.casefold() in {key.casefold() for key in sheets}:
+            raise ValueError('Invalid or duplicate worksheet name')
+        sheets[name] = member(target)
     shared = [member(t) for t, k in relations.values() if k == DOC_REL + '/sharedStrings']
     if len(shared) > 1:
         raise ValueError('Duplicate shared string relationships')
-    return member(target), system, shared[0] if shared else None
+    return sheets, system, shared[0] if shared else None
 
 
-def elements(book, member, target, limit):
+def safe_label(value, max_length):
+    return bool(value) and len(value) <= max_length and value.strip() == value and not any(
+        unicodedata.category(ch).startswith('C') or unicodedata.category(ch) in ('Zl', 'Zp') for ch in value)
+
+
+def worksheet(book, sheet, expected_system):
+    sheets, system, shared = workbook_parts(book)
+    if expected_system is not None and system != expected_system:
+        raise ValueError('Declared Excel date system disagrees with workbook metadata')
+    if sheet not in sheets:
+        raise ValueError('Choose an exact, unique worksheet name')
+    return sheets[sheet], system, shared
+
+
+def elements(book, member, target, limit, partial=False):
     """Yield one row/string element at a time, releasing parsed siblings."""
-    if book.getinfo(member).file_size > limit:
+    if not partial and book.getinfo(member).file_size > limit:
         raise ValueError('Workbook XML member exceeds expanded size limit')
     with book.open(member) as f:
         stack = []
@@ -166,16 +183,18 @@ def text_value(node):
     return ''.join(t.text or '' for t in node.findall(NS + 't') + node.findall(NS + 'r/' + NS + 't'))
 
 
-def shared_strings(book, member):
+def shared_strings(book, member, max_index=None):
     if member is None:
         return []
     result, size = [], 0
-    for node in elements(book, member, NS + 'si', 32 * MIB):
+    for node in elements(book, member, NS + 'si', (8 if max_index is not None else 32) * MIB, partial=max_index is not None):
         value = text_value(node)
         size += len(value)
         if len(result) >= 100_000 or len(value) > 4096 or size > 8 * MIB:
             raise ValueError('Shared strings exceed bounds')
         result.append(value)
+        if max_index is not None and len(result) > max_index:
+            break
     return result
 
 
@@ -306,6 +325,104 @@ def mapped_rows(book, path, strings, system, args):
         raise ValueError('Selected header row does not exist')
 
 
+def metadata_headers(book, path, shared, row_number):
+    """Read only the explicitly selected header row, near the start of XML."""
+    if not 1 <= row_number <= 1000:
+        raise ValueError('Header lookup is limited to the first 1000 worksheet rows; enter names manually')
+    previous = 0
+    cells = []
+    found = False
+    for row in elements(book, path, NS + 'row', 8 * MIB, partial=True):
+        ref = row.get('r', '')
+        if not re.fullmatch(r'[1-9][0-9]{0,6}', ref) or not previous < int(ref) <= 1_048_576:
+            raise ValueError('Invalid worksheet row number')
+        previous = int(ref)
+        if previous > row_number:
+            break
+        if previous != row_number:
+            continue
+        seen = set()
+        for cell in row.findall(NS + 'c'):
+            address = CELL.fullmatch(cell.get('r', ''))
+            if not address or int(address[2]) != row_number or address[1] in seen or (len(address[1]) == 3 and address[1] > 'XFD'):
+                raise ValueError('Invalid or duplicate header cell')
+            seen.add(address[1])
+            if len(seen) > 128:
+                raise ValueError('Header lookup is limited to 128 cells; enter names manually')
+            # Retain just this bounded row's cells after iterator cleanup.
+            cells.append(cell)
+        found = True
+        break
+    if not found:
+        raise ValueError('Selected header row does not exist')
+    shared_indexes = []
+    for cell in cells:
+        if cell.find(NS + 'f') is not None:
+            raise ValueError('Formula cells in selected header row are unsupported')
+        if cell.get('t', 'n') == 's':
+            raw = cell.findtext(NS + 'v', '')
+            if not re.fullmatch(r'[0-9]{1,5}', raw):
+                raise ValueError('Header string lookup exceeds budget')
+            shared_indexes.append(int(raw))
+    strings = shared_strings(book, shared, max(shared_indexes)) if shared_indexes else []
+    names = []
+    for cell in cells:
+        kind, value = cell_value(cell, strings)
+        if not value:
+            continue
+        # Only text labels; never return numeric or date cells, formula
+        # results, obvious numeric text, or ISO date/time strings.
+        if (kind not in ('inlineStr', 's', 'str') or NUMBER.fullmatch(value) or
+                re.match(r'^\d{4}-\d{2}-\d{2}', value) or not safe_label(value, 128)):
+            raise ValueError('Selected row must contain literal text headers only; enter names manually')
+        if value.casefold() in {name.casefold() for name in names}:
+            raise ValueError('Duplicate normalized worksheet header')
+        names.append(value)
+    if not names:
+        raise ValueError('Selected row contains no text headers')
+    return names
+
+
+def inspect_metadata():
+    p = argparse.ArgumentParser(description='Inspect only workbook sheet metadata or an explicit text header row')
+    p.add_argument('file', type=Path)
+    p.add_argument('--sheet')
+    p.add_argument('--header-row', type=int)
+    args = p.parse_args(sys.argv[2:])
+    if (args.sheet is None) != (args.header_row is None):
+        p.error('Provide sheet and header row together')
+    if args.file.suffix.lower() != '.xlsx':
+        p.error('Only .xlsx is supported')
+    try:
+        initial = args.file.lstat()
+        if not stat.S_ISREG(initial.st_mode) or not 0 < initial.st_size <= 128 * MIB:
+            raise ValueError('Choose a regular XLSX file no larger than 128 MiB')
+        before = identity(initial)
+        def opener(name, flags):
+            return os.open(name, flags | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+        with open(args.file, 'rb', opener=opener) as f:
+            opened = identity(os.fstat(f.fileno()))
+            if not same_open_source(before, opened) or identity(args.file.lstat()) != before:
+                raise ValueError('Workbook changed before reading')
+            with zipfile.ZipFile(f) as book:
+                check_archive(book)
+                sheets, system, shared = workbook_parts(book)
+                if not sheets or len(sheets) > 128:
+                    raise ValueError('Worksheet metadata exceeds sheet count limit; enter names manually')
+                result = dict(sheets=list(sheets), date_system=system)
+                if args.sheet is not None:
+                    if args.sheet not in sheets:
+                        raise ValueError('Choose an exact worksheet name')
+                    result.update(sheet=args.sheet, header_row=args.header_row,
+                                  headers=metadata_headers(book, sheets[args.sheet], shared, args.header_row))
+            if identity(os.fstat(f.fileno())) != opened or identity(args.file.lstat()) != before:
+                raise ValueError('Workbook changed while reading')
+        print(json.dumps(result, allow_nan=False))
+    except (ValueError, TypeError, OSError, OverflowError, ET.ParseError,
+            zipfile.BadZipFile, KeyError, InvalidOperation, NotImplementedError) as err:
+        p.error(str(err))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('file', type=Path)
@@ -364,4 +481,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == 'inspect-metadata':
+        inspect_metadata()
+    else:
+        main()

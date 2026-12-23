@@ -459,6 +459,18 @@ with zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED) as z:
     assert.equal(picked.selection.name, 'b.xlsx')
     assert.ok(!JSON.stringify(picked).includes(work))
     const workbook = { ...mapping, workbookToken: picked.selection.token }
+    const metadataQuery = { workbookToken: picked.selection.token }
+    assert.equal((await u.call('workbook-metadata', metadataQuery, u.secondary)).error.code, 'selection-expired')
+    assert.equal((await u.call('workbook-metadata', { ...metadataQuery, file: b })).error.code, 'invalid-options')
+    assert.deepEqual(await u.call('workbook-metadata', metadataQuery), {
+      ok: true, metadata: { sheets: ['History'], dateSystem: '1900' }
+    })
+    assert.deepEqual(await u.call('workbook-metadata', { ...metadataQuery, sheet: 'History', headerRow: 1 }), {
+      ok: true, metadata: { sheets: ['History'], dateSystem: '1900', sheet: 'History', headerRow: 1, headers: ['When','O','H','L','C','V'] }
+    })
+    assert.equal((await u.call('workbook-metadata', { ...metadataQuery, sheet: 'History', headerRow: 2 })).ok, false)
+    assert.equal((await u.call('workbook-metadata', { ...metadataQuery, sheet: 'History', headerRow: 1001 })).error.code, 'invalid-options')
+    assert.deepEqual(await u.call('window', secondQuery), second)
     assert.equal((await u.call('normalize', workbook, u.secondary)).error.code, 'selection-expired')
     assert.equal((await u.call('normalize', { ...workbook, file: b })).error.code, 'invalid-options')
     assert.equal((await u.call('normalize', { ...workbook, sheet: 'Wrong' })).ok, false)

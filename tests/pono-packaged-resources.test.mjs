@@ -126,6 +126,9 @@ with zipfile.ZipFile(sys.argv[1],'w') as z:
     z.writestr('xl/worksheets/sheet1.xml',f'<worksheet xmlns="{ns}"><sheetData>'+header+row+'</sheetData></worksheet>')
 `, book], { cwd: resourceRoot, encoding: 'utf8', timeout: 10000 })
     assert.equal(generated.status, 0, generated.stderr)
+    const meta = JSON.parse(run('pono-bars/scripts/import_workbook_bars.py', 'inspect-metadata', book,
+      '--sheet', 'Example', '--header-row', '1'))
+    assert.deepEqual(meta, { sheets: ['Example'], date_system: '1900', sheet: 'Example', header_row: 1, headers: ['When','O','H','L','C'] })
     const workbook = JSON.parse(run('pono-bars/scripts/import_workbook_bars.py', book,
       '--output', normalized, '--sheet', 'Example', '--header-row', '1', '--symbol', 'DEMO',
       '--timestamp-format', 'iso', '--timestamp-column', 'When', '--open-column', 'O', '--high-column', 'H',

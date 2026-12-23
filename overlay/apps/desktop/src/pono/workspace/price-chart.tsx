@@ -8,6 +8,7 @@ type FileGrant = { token: string; name: string; format: 'csv' | 'parquet' }
 type Failure = { ok: false; error: { code: string; message: string } }
 type Pick = { ok: true; selection: FileGrant } | Failure
 type WorkbookSelection = { token: string; name: string }
+type WorkbookMetadata = { sheets: string[]; dateSystem: '1900' | '1904'; sheet?: string; headerRow?: number; headers?: string[] }
 type WorkbookMapping = {
   vendor: 'xlsx'; workbookToken: string; symbol: string; seconds: number; timeLabel: 'start' | 'end'
   closePolicy: 'closed' | 'drop-last'; timezone?: string; volumeColumn?: string
@@ -65,6 +66,7 @@ type ChartMetadata = {
 type ChartBridge = {
   ponoChartInspect?(request: { token: string }): Promise<{ ok: true; result: ChartMetadata } | Failure>
   ponoChartPick(): Promise<Pick>
+  ponoChartWorkbookMetadata?(options: { workbookToken: string; sheet?: string; headerRow?: number }): Promise<{ ok: true; metadata: WorkbookMetadata } | Failure>
   ponoChartPickWorkbook?(): Promise<{ ok: true; selection: WorkbookSelection } | Failure>
   ponoChartNormalize?(mapping: VendorMapping): Promise<Normalize>
   ponoChartRelease?(token: string): Promise<boolean>
@@ -173,6 +175,11 @@ export function PriceChart() {
   const [grant, setGrant] = useState<FileGrant | null>(null)
   const [vendor, setVendor] = useState<VendorMapping['vendor'] | ''>('')
   const [workbook, setWorkbook] = useState<WorkbookSelection | null>(null)
+  const [workbookMeta, setWorkbookMeta] = useState<WorkbookMetadata | null>(null)
+  const [workbookSheet, setWorkbookSheet] = useState('')
+  const [workbookHeaderRow, setWorkbookHeaderRow] = useState('')
+  const [manualHeaders, setManualHeaders] = useState(false)
+  const [metadataNote, setMetadataNote] = useState('')
   const [timestampFormat, setTimestampFormat] = useState('')
   const [normalization, setNormalization] = useState<NormalizationReceipt | null>(null)
   const [pending, setPending] = useState<{ grant: FileGrant; hint: NonNullable<ReturnType<typeof chartHints>>; normalization: NormalizationReceipt } | null>(null)
@@ -184,7 +191,7 @@ export function PriceChart() {
   const [snapshot, setSnapshot] = useState<ChartWindow | null>(null)
   const [request, setRequest] = useState<Request | null>(null)
   const [previous, setPrevious] = useState<string[]>([])
-  const [activity, setActivity] = useState<'pick' | 'load' | 'normalize' | null>(null)
+  const [activity, setActivity] = useState<'pick' | 'load' | 'normalize' | 'metadata' | null>(null)
   const [progress, setProgress] = useState<'indexing' | 'loading' | 'idle'>('idle')
   const busy = Boolean(activity)
   const [error, setError] = useState<Failure['error'] | null>(null)
@@ -207,6 +214,11 @@ export function PriceChart() {
       releaseManaged(pendingToken.current)
       releaseManaged(workbookToken.current)
       setWorkbook(null)
+      setWorkbookMeta(null)
+      setWorkbookSheet('')
+      setWorkbookHeaderRow('')
+      setManualHeaders(false)
+      setMetadataNote('')
       setPending(null)
       setNormalization(null)
       setGrant(null)
@@ -293,6 +305,30 @@ export function PriceChart() {
     }
   }
 
+  function resetWorkbookLabels() {
+    setWorkbookMeta(null)
+    setWorkbookSheet('')
+    setWorkbookHeaderRow('')
+    setManualHeaders(false)
+    setMetadataNote('')
+    setTimestampFormat('')
+  }
+
+  function clearWorkbook() {
+    releaseManaged(workbookToken.current)
+    setWorkbook(null)
+    resetWorkbookLabels()
+  }
+
+  function validWorkbookMeta(value: WorkbookMetadata) {
+    const labels = (items: unknown, max: number): items is string[] =>
+      Array.isArray(items) && items.length > 0 && items.length <= 128 &&
+      items.every(item => typeof item === 'string' && item.length > 0 && item.length <= max) &&
+      new Set(items.map(item => item.toLowerCase())).size === items.length
+    return value && labels(value.sheets, 31) && (value.dateSystem === '1900' || value.dateSystem === '1904') &&
+      (value.headers === undefined || labels(value.headers, 128))
+  }
+
   async function chooseWorkbook() {
     if (busy || !native?.ponoChartPickWorkbook) return
     const current = ++active.current
@@ -308,6 +344,19 @@ export function PriceChart() {
         releaseManaged(workbookToken.current)
         workbookToken.current = response.selection.token
         setWorkbook(response.selection)
+        resetWorkbookLabels()
+        if (native.ponoChartWorkbookMetadata) {
+          setActivity('metadata')
+          try {
+            const inspected = await native.ponoChartWorkbookMetadata({ workbookToken: response.selection.token })
+            if (current !== active.current) return
+            if (inspected.ok && validWorkbookMeta(inspected.metadata) && inspected.metadata.headers === undefined) {
+              setWorkbookMeta(inspected.metadata)
+            } else setMetadataNote('Workbook labels unavailable. Enter exact worksheet and headers manually.')
+          } catch {
+            if (current === active.current) setMetadataNote('Workbook labels unavailable. Enter exact worksheet and headers manually.')
+          }
+        }
       } else if (response.error.code !== 'cancelled') setError(response.error)
     } catch {
       if (current === active.current) setError({ code: 'unavailable', message: 'Could not select the local workbook.' })
@@ -316,11 +365,48 @@ export function PriceChart() {
     }
   }
 
-  function changeVendor(next: VendorMapping['vendor'] | '') {
-    if (next !== 'xlsx') {
-      releaseManaged(workbookToken.current)
-      setWorkbook(null)
+  async function lookupWorkbookHeaders() {
+    if (busy || !native?.ponoChartWorkbookMetadata || !workbook || !workbookSheet) return
+    const headerRow = Number(workbookHeaderRow)
+    if (!Number.isSafeInteger(headerRow) || headerRow < 1 || headerRow > 1000) {
+      setMetadataNote('Header lookup supports rows 1–1000. Enter exact names manually for later rows.')
+      return
     }
+    const current = ++active.current
+    setActivity('metadata')
+    setMetadataNote('')
+    try {
+      const response = await native.ponoChartWorkbookMetadata({ workbookToken: workbook.token, sheet: workbookSheet, headerRow })
+      if (current !== active.current) return
+      if (response.ok && validWorkbookMeta(response.metadata) && response.metadata.sheet === workbookSheet &&
+          response.metadata.headerRow === headerRow && response.metadata.headers?.length) {
+        setWorkbookMeta(response.metadata)
+        setManualHeaders(false)
+      } else {
+        setWorkbookMeta(meta => meta && { sheets: meta.sheets, dateSystem: meta.dateSystem })
+        setManualHeaders(true)
+        setMetadataNote('Header lookup unavailable. Enter exact headers manually.')
+      }
+    } catch {
+      if (current === active.current) {
+        setManualHeaders(true)
+        setMetadataNote('Header lookup unavailable. Enter exact headers manually.')
+      }
+    } finally {
+      if (current === active.current) setActivity(null)
+    }
+  }
+
+  function changeWorkbookRow(sheet: string, row: string) {
+    setWorkbookSheet(sheet)
+    setWorkbookHeaderRow(row)
+    setWorkbookMeta(meta => meta && { sheets: meta.sheets, dateSystem: meta.dateSystem })
+    setManualHeaders(false)
+    setMetadataNote('')
+  }
+
+  function changeVendor(next: VendorMapping['vendor'] | '') {
+    if (next !== 'xlsx') clearWorkbook()
     setTimestampFormat('')
     setVendor(next)
   }
@@ -385,8 +471,7 @@ export function PriceChart() {
         return
       }
       if (mapping.vendor === 'xlsx') {
-        releaseManaged(workbookToken.current)
-        setWorkbook(null)
+        clearWorkbook()
       }
       // Native conversion stages a separate token. Keep the active chart and
       // its navigation until an explicit first window succeeds.
@@ -559,6 +644,10 @@ export function PriceChart() {
           View synthetic chart
         </button>
         {activity === 'pick' && <span role="status">Opening the file picker…</span>}
+        {activity === 'metadata' && <>
+          <span role="status">Reading workbook labels locally…</span>
+          {native?.ponoChartCancel && <button className={action} type="button" onClick={() => void native.ponoChartCancel?.().catch(() => false)}>Cancel label lookup</button>}
+        </>}
         {activity === 'normalize' && <>
           <span role="status">Choosing or converting the local vendor history…</span>
           {native?.ponoChartCancel && <button className={action} type="button" onClick={() => void native.ponoChartCancel?.().catch(() => false)}>Cancel conversion</button>}
@@ -600,16 +689,30 @@ export function PriceChart() {
               {vendor === 'xlsx' && <>
                 <button className={action} type="button" onClick={() => void chooseWorkbook()}>Choose workbook</button>
                 {workbook && <><p>Selected workbook: <strong>{workbook.name}</strong></p>
-                  <button className={action} type="button" onClick={() => { releaseManaged(workbookToken.current); setWorkbook(null) }}>Clear selected workbook</button></>}
+                  <button className={action} type="button" onClick={clearWorkbook}>Clear selected workbook</button></>}
               </>}
               {vendor && (vendor !== 'xlsx' || workbook) && <label>Export symbol <input name="vendor-symbol" placeholder="e.g. MNQH27" required maxLength={64} /></label>}
               {vendor === 'xlsx' && workbook && <>
-                <label>Exact worksheet name <input name="workbook-sheet" maxLength={31} required /></label>
-                <label>Header row number <input name="workbook-header-row" type="number" min={1} max={1048576} step={1} required /></label>
-                {(['timestamp','open','high','low','close'] as const).map(field => <label key={field}>Exact {field} header <input name={'workbook-' + field} maxLength={128} required /></label>)}
+                <label>Exact worksheet name {workbookMeta?.sheets.length ?
+                  <select name="workbook-sheet" value={workbookSheet} onChange={event => changeWorkbookRow(event.target.value, workbookHeaderRow)} required>
+                    <option value="">Choose worksheet</option>
+                    {workbookMeta.sheets.map(name => <option key={name} value={name}>{name}</option>)}
+                  </select> :
+                  <input name="workbook-sheet" maxLength={31} value={workbookSheet} onChange={event => changeWorkbookRow(event.target.value, workbookHeaderRow)} required />}</label>
+                <label>Header row number <input name="workbook-header-row" type="number" min={1} max={1048576} step={1} value={workbookHeaderRow}
+                  onChange={event => changeWorkbookRow(workbookSheet, event.target.value)} required /></label>
+                {native?.ponoChartWorkbookMetadata && <button className={action} type="button" disabled={!workbookSheet || !Number.isSafeInteger(Number(workbookHeaderRow)) || Number(workbookHeaderRow) < 1 || Number(workbookHeaderRow) > 1000} onClick={() => void lookupWorkbookHeaders()}>Read header choices</button>}
+                {Number(workbookHeaderRow) > 1000 && <p>Header lookup is limited to rows 1–1000; enter exact names manually.</p>}
+                {metadataNote && <p role="status">{metadataNote}</p>}
+                {workbookMeta?.headers && <label><input type="checkbox" checked={manualHeaders} onChange={event => setManualHeaders(event.target.checked)} /> Enter exact headers manually</label>}
+                {(['timestamp','open','high','low','close'] as const).map(field => <label key={field}>Exact {field} header {workbookMeta?.headers && !manualHeaders ?
+                  <select name={'workbook-' + field} required defaultValue=""><option value="">Choose header</option>
+                    {workbookMeta.headers.map(name => <option key={name} value={name}>{name}</option>)}
+                  </select> : <input name={'workbook-' + field} maxLength={128} required />}</label>)}
                 <label>Timestamp format <select name="workbook-timestamp-format" value={timestampFormat} onChange={event => setTimestampFormat(event.target.value)} required>
                   <option value="">Confirm timestamp format</option><option value="iso">ISO text or date cell</option><option value="excel-serial">Excel numeric date serial</option>
                 </select></label>
+                {workbookMeta && <p>Observed workbook date system: <strong>{workbookMeta.dateSystem}</strong>. Confirm your selection below; it is not automatically chosen.</p>}
                 <label>Workbook date system <select name="workbook-date-system" required={timestampFormat === 'excel-serial'} defaultValue="">
                   <option value="">Confirm for numeric Excel serials</option><option value="1900">1900</option><option value="1904">1904</option>
                 </select></label>
@@ -627,7 +730,10 @@ export function PriceChart() {
                   <option value="closed">All bars confirmed closed</option>
                   <option value="drop-last">Drop last bar (may be incomplete)</option>
                 </select></label>
-                <label>Exact volume column (optional) <input name="vendor-volume-column" maxLength={vendor === 'xlsx' ? 128 : 64} placeholder="Leave blank if unknown" /></label>
+                <label>Exact volume column (optional) {vendor === 'xlsx' && workbookMeta?.headers && !manualHeaders ?
+                  <select name="vendor-volume-column" defaultValue=""><option value="">Unknown / no volume</option>
+                    {workbookMeta.headers.map(name => <option key={name} value={name}>{name}</option>)}
+                  </select> : <input name="vendor-volume-column" maxLength={vendor === 'xlsx' ? 128 : 64} placeholder="Leave blank if unknown" />}</label>
               </>}
               {vendor === 'ninjatrader-minute' && <label>Export price type <select name="vendor-price-type" required defaultValue="">
                   <option value="">Choose the exported price type</option>
@@ -637,7 +743,7 @@ export function PriceChart() {
               </select></label>}
             </fieldset>
             {vendor === 'tradingview' && <p>Use the actual interval and start/end convention of your export. An IANA timezone is needed for timestamps lacking explicit offsets; ambiguous daylight-saving times require explicit offsets. Leave volume blank if its source column is unknown.</p>}
-            {vendor === 'xlsx' && <p>Choose one worksheet containing a single instrument. Enter the exact name and header titles visible in Excel; no guessed fields. Confirm date system for numeric serials and IANA timezone for naive times. Formulas in mapped fields and macro/external-link workbooks are unsupported. Original workbook stays read-only.</p>}
+            {vendor === 'xlsx' && <p>Choose one worksheet containing a single instrument. Choose the observed worksheet, specify its header row, then explicitly map header choices or type exact names. No guessed fields. Confirm date system for numeric serials and IANA timezone for naive times. Formulas in mapped fields and macro/external-link workbooks are unsupported. Original workbook stays read-only.</p>}
             {vendor === 'ninjatrader-minute' && <p>NinjaTrader Historical Minute TXT uses fixed 60-second bars stamped at the UTC bar end. The app subtracts one minute before charting. Choose the price type used for this export.</p>}
             <button className={action} type="submit" disabled={busy || !vendor || (vendor === 'xlsx' && !workbook)}>{vendor === 'xlsx' ? 'Convert selected workbook' : 'Choose vendor file and convert'}</button>
           </form>

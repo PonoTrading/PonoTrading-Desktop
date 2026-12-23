@@ -102,6 +102,20 @@ class WorkbookBars(unittest.TestCase):
         self.fixture([row(3,serial(datetime(2026,1,5,9,31),'1900'))],headers=('When','O','H','L','C',' C '))
         self.reject(self.run_import(),'Duplicate normalized')
 
+    def test_metadata_only_explicit_text_header_and_observed_date_system(self):
+        self.fixture([row(3, serial(datetime(2026,1,5,9,31),'1904'))], system='1904')
+        args = [sys.executable, str(SCRIPT), 'inspect-metadata', str(self.book)]
+        def run(*extra):
+            return subprocess.run(args + list(extra), capture_output=True, text=True)
+        self.assertEqual(self.success(run()), {'sheets': ['Historical'], 'date_system': '1904'})
+        self.assertEqual(self.success(run('--sheet','Historical','--header-row','2')),
+                         {'sheets':['Historical'],'date_system':'1904','sheet':'Historical','header_row':2,
+                          'headers':['When','O','H','L','C','Vol']})
+        self.reject(run('--sheet','Historical','--header-row','3'), 'literal text headers')
+        self.reject(run('--sheet','Historical','--header-row','1001'), 'first 1000')
+        self.reject(run('--sheet','Other','--header-row','2'), 'worksheet name')
+        self.assertFalse(self.output.exists())
+
     def test_external_macro_dtd_and_existing_output(self):
         valid=[row(3,serial(datetime(2026,1,5,9,31),'1900'))]
         self.fixture(valid,extra={'xl/vbaProject.bin':'x'})

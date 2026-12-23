@@ -441,6 +441,73 @@ export function registerPonoChartIpc(
     }
   })
 
+  ipc.handle('hermes:pono-chart:workbook-metadata', async (event, raw) => {
+    if (!permitted(event)) return denied()
+    if (active || selecting) return busy()
+    const input = obj(raw)
+    if (!input || Object.keys(input).some(key => !['workbookToken', 'sheet', 'headerRow'].includes(key))) {
+      return fail('invalid-options', 'Choose a workbook or its exact sheet and header row.')
+    }
+    const { workbookToken, sheet, headerRow } = input
+    const headersRequested = sheet !== undefined || headerRow !== undefined
+    if (typeof workbookToken !== 'string' || (headersRequested && (!chartLabel(sheet, 31) ||
+        !integer(headerRow, 1, 1000)))) return fail('invalid-options', 'Header lookup supports rows 1–1000. Enter names manually for later rows.')
+    const workbook = workbooks.get(event.sender)
+    if (!workbook || workbook.token !== workbookToken || Date.now() >= workbook.expires) return expired()
+    const controller = new AbortController()
+    const job = { owner: event.sender, controller, workbook }
+    normalization = job
+    selecting = true
+    const epoch = context
+    const stop = () => controller.abort()
+    event.sender.once('destroyed', stop)
+    const current = () => permitted(event) && context === epoch && workbooks.get(event.sender) === workbook
+    try {
+      if (!await unchanged(workbook)) return changed()
+      if (!current()) return expired()
+      if (controller.signal.aborted) return fail('cancelled', 'Workbook lookup stopped.')
+      const runtime = await options.runtime()
+      if (!current()) return expired()
+      if (controller.signal.aborted) return fail('cancelled', 'Workbook lookup stopped.')
+      if (!runtime || !path.isAbsolute(runtime.python)) return fail('runtime', 'Local Python is unavailable.')
+      if (!await unchanged(workbook)) return changed()
+      if (!current()) return expired()
+      if (controller.signal.aborted) return fail('cancelled', 'Workbook lookup stopped.')
+      const result = await runLocalJson({
+        runtime, script: path.join(options.skillDir(), 'scripts', 'import_workbook_bars.py'),
+        args: ['inspect-metadata', workbook.file,
+          ...(headersRequested ? ['--sheet=' + sheet, '--header-row=' + headerRow] : [])],
+        trustedSiblingImport: true, signal: controller.signal, ms: 12_000, limit: 128 * 1024,
+        failure: stderr => /workbook changed/i.test(stderr) ? changed() :
+          fail('metadata-unavailable', 'Could not read bounded workbook labels. Check the original workbook and enter exact names manually.')
+      })
+      if (!current()) return expired()
+      if (controller.signal.aborted) return fail('cancelled', 'Workbook lookup stopped.')
+      if (!result.ok) return result
+      if (!await unchanged(workbook)) return changed()
+      if (!current()) return expired()
+      if (controller.signal.aborted) return fail('cancelled', 'Workbook lookup stopped.')
+      const { sheets, date_system, headers } = result.result
+      const labels = (values: unknown, maxLength: number): values is string[] =>
+        Array.isArray(values) && values.length > 0 && values.length <= 128 &&
+        values.every(value => chartLabel(value, maxLength)) &&
+        new Set(values.map(value => value.toLowerCase())).size === values.length
+      if (!labels(sheets, 31) || (date_system !== '1900' && date_system !== '1904') ||
+          (headersRequested && (!labels(headers, 128) || result.result.sheet !== sheet ||
+            result.result.header_row !== headerRow || !sheets.includes(sheet as string)))) {
+        return fail('invalid-output', 'Workbook lookup returned invalid labels. Enter exact names manually.')
+      }
+      return { ok: true, metadata: { sheets, dateSystem: date_system,
+        ...(headersRequested ? { sheet, headerRow, headers } : {}) } }
+    } catch {
+      return fail('metadata-unavailable', 'Workbook label lookup failed. Enter exact names manually.')
+    } finally {
+      event.sender.removeListener('destroyed', stop)
+      if (normalization === job) normalization = undefined
+      selecting = false
+    }
+  })
+
   ipc.handle('hermes:pono-chart:normalize', async (event, raw) => {
     if (!permitted(event)) return denied()
     if (active || selecting) return busy()

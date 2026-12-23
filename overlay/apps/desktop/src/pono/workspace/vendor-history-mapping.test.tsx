@@ -258,3 +258,53 @@ it('selects workbook natively before explicit mapping, reviews UTC receipt, disc
   await screen.findByRole('img', { name: /MNQH27 candlestick chart/ })
   expect(screen.queryByRole('region', { name: 'Vendor normalization preview' })).toBeNull()
 })
+
+it('reads bounded workbook sheet and text-header choices, never assumes mappings or date system, and supports manual fallback', async () => {
+  const picked = { token: 'opaque-workbook-meta', name: 'mapped.xlsx' }
+  const pickWorkbook = vi.fn().mockResolvedValue({ ok: true, selection: picked })
+  const meta = { sheets: ['History', 'Other'], dateSystem: '1904' }
+  const lookup = vi.fn().mockResolvedValueOnce({ ok: true, metadata: meta })
+    .mockResolvedValueOnce({ ok: true, metadata: { ...meta, sheet: 'History', headerRow: 2, headers: ['Date', 'O', 'H', 'L', 'C', 'Volume'] } })
+    .mockResolvedValueOnce({ ok: false, error: { code: 'metadata-unavailable', message: 'Manual fallback' } })
+  const normalize = vi.fn().mockResolvedValue({ ...tv,
+    normalization: { originalName: 'mapped.xlsx', vendor: 'xlsx', count: 2, first, last, seconds: 60,
+      inputTimeLabel: 'end', outputTimeLabel: 'start', outputTimezone: 'UTC', closePolicy: 'closed',
+      timezone: 'America/New_York', sheet: 'History', headerRow: 3, dateSystem: '1904', timestampFormat: 'excel-serial' } })
+  const read = vi.fn()
+  vi.stubGlobal('hermesDesktop', { ponoChartPickWorkbook: pickWorkbook, ponoChartWorkbookMetadata: lookup,
+    ponoChartNormalize: normalize, ponoChartWindow: read, ponoChartRelease: vi.fn().mockResolvedValue(true) })
+  render(<PriceChart />)
+  fireEvent.click(screen.getByText('Import TradingView, NinjaTrader or Excel history'))
+  fireEvent.change(screen.getByLabelText('Vendor export'), { target: { value: 'xlsx' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Choose workbook' }))
+  await screen.findByText(/Observed workbook date system/)
+  expect(lookup).toHaveBeenCalledWith({ workbookToken: picked.token })
+  expect((screen.getByLabelText('Exact worksheet name') as HTMLSelectElement).value).toBe('')
+  expect((screen.getByLabelText('Workbook date system') as HTMLSelectElement).value).toBe('')
+  fireEvent.change(screen.getByLabelText('Exact worksheet name'), { target: { value: 'History' } })
+  fireEvent.change(screen.getByLabelText('Header row number'), { target: { value: '2' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Read header choices' }))
+  await screen.findByLabelText('Enter exact headers manually')
+  expect(lookup).toHaveBeenLastCalledWith({ workbookToken: picked.token, sheet: 'History', headerRow: 2 })
+  expect((screen.getByLabelText('Exact timestamp header') as HTMLSelectElement).value).toBe('')
+  expect((screen.getByLabelText('Exact open header') as HTMLSelectElement).value).toBe('')
+  expect(normalize).not.toHaveBeenCalled()
+  expect(read).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('Exact timestamp header'), { target: { value: 'Date' } })
+  fireEvent.change(screen.getByLabelText('Header row number'), { target: { value: '3' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Read header choices' }))
+  await screen.findByText('Header lookup unavailable. Enter exact headers manually.')
+  expect(screen.getByLabelText('Exact timestamp header').tagName).toBe('INPUT')
+  for (const [label,value] of [
+      ['Export symbol','MNQH27'], ['Exact timestamp header','Date'],['Exact open header','O'],['Exact high header','H'],
+      ['Exact low header','L'],['Exact close header','C'],['Timestamp format','excel-serial'],
+      ['Workbook date system','1904'],['Original bar interval (seconds)','60'],
+      ['Original timestamp convention','end'],['Timezone for naive times (optional)','America/New_York'],
+      ['Final bar treatment','closed']
+  ]) fireEvent.change(screen.getByLabelText(label), { target: { value } })
+  fireEvent.click(screen.getByRole('button', { name: 'Convert selected workbook' }))
+  await screen.findByRole('region', { name: 'Vendor normalization preview' })
+  expect(normalize).toHaveBeenCalledWith(expect.objectContaining({ vendor: 'xlsx', workbookToken: picked.token, sheet: 'History', headerRow: 3,
+    timestampColumn: 'Date', dateSystem: '1904' }))
+  expect(read).not.toHaveBeenCalled()
+})

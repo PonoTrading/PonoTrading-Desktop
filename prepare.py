@@ -11,6 +11,8 @@ import shutil
 import tarfile
 import urllib.request
 
+from pono_privacy import configure_privacy
+
 ROOT = Path(__file__).resolve().parent
 URL = 'https://codeload.github.com/NousResearch/hermes-agent/tar.gz/refs/tags/v1.0.0'
 SHA = 'e3f586ad2fa3fb701b945c900c15c2d78db439b18492da530fc31dff209e4098'
@@ -158,6 +160,7 @@ def assemble(archive, output, official_config=None):
     configure_klinecharts(output)
     configure_renderer_sources(output)
     configure_gateway_presentation(output)
+    configure_privacy(output)
     print('Development tree ready at', output)
 
 
