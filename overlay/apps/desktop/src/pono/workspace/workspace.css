@@ -262,7 +262,7 @@
   color: var(--pw-muted);
 }
 .pono-workbench-footer {
-  justify-content: space-between;
+  justify-content: flex-end;
   margin-top: 1.3rem;
   border-top: 1px solid var(--pw-rule);
   padding-top: 0.65rem;

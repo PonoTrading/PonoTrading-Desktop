@@ -25,6 +25,10 @@ Expect two bars, a high of 102, a low of 99 and a three-point range. The first b
 
 The same calculation tools work independently of the desktop through their Python CLI. Pine compatibility is [under evaluation](docs/pine-compatibility.md), not a bundled production scripting engine. The inherited Nous usage reporting is disabled; see [usage privacy](docs/usage-privacy.md). For user-configured connections, leave secrets in the provider or secure credential store; no private keys belong in this repository.
 
+## Trading capabilities FAQ
+
+**Can I place orders?** The native chart, research, journal, ledger and prop-account tools work with your local records and are not order-entry screens. User-configured broker APIs and MCP connectors may offer market data, account information, trade preparation or order actions, depending on the provider and your authorized permissions. The general-purpose Hermes connector framework remains available. Follow provider authorization, paper/live environment and confirmation workflows; see [broker and market integrations](docs/trading-integrations.md). Installing this workspace does not establish a broker connection or include market data.
+
 ## Build the desktop
 
 Install Python 3.11+, uv, Node 26.12.1 and pnpm 12.15.0. Run `python prepare.py` to verify and assemble [Hermes Agent v1.0.0](https://github.com/NousResearch/hermes-agent/tree/v1.0.0) with the files under `overlay/`. This downloads upstream source. For an existing archive use `--archive PATH`. Choose a new `--output PATH` for a second build. Edit tracked source under `overlay/` and keep generated trees out of commits.

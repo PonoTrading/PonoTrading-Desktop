@@ -57,6 +57,18 @@ describe('PonoTrading workspace', () => {
     })
   })
 
+  it.each([
+    '', '?tab=markets', '?tab=price-history&view=chart', '?tab=research',
+    '?tab=journal', '?tab=journal&view=prop-accounts', '?tab=journal&view=analytics'
+  ])('keeps the shared workspace footer focused on documentation (%s)', (tab) => {
+    vi.stubGlobal('hermesDesktop', undefined)
+    const { container } = show(tab)
+    const footer = container.querySelector('.pono-workbench-footer')
+    expect(footer?.textContent).toContain('Desktop docs')
+    expect(footer?.textContent).not.toMatch(/research and review only|does not route orders/i)
+    expect(container.textContent).not.toContain('Manage your own read-only data connections.')
+  })
+
   it('puts the chart and journal within one click, without promising model or provider access', async () => {
     vi.stubGlobal('hermesDesktop', undefined)
     show()
@@ -81,6 +93,7 @@ describe('PonoTrading workspace', () => {
     vi.stubGlobal('hermesDesktop', undefined)
     show('?tab=markets')
     expect(screen.getByRole('heading', { name: 'Broker and market connections' })).toBeTruthy()
+    expect(screen.getByText('Discover broker and market data integrations. Choose your services and approve their permissions.')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Open Hermes MCP settings' }).getAttribute('href')).toBe('/settings?tab=mcp')
     expect(screen.queryByRole('region', { name: 'Trading specialists' })).toBeNull()
   })

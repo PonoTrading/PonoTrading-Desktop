@@ -223,7 +223,7 @@ export function PropAccounts() {
   const pinned=chosen&&catalog.versions.find(v=>v.template_id===chosen.template_id&&v.version===chosen.version)
   return <section className="pono-workbench-card" aria-label="Prop accounts">
     <h3>Prop accounts &amp; templates</h3>
-    <p>Manage plan rules, phases, observed drawdown, payouts and fees on this computer. No broker connections or automatic trading. {scope?('Workspace: '+(scope.mode==='local'?'Local profile':'Verified Pono member')):'Loading workspace…'}</p>
+    <p>Manage plan rules, phases, observed drawdown, payouts and fees on this computer. {scope?('Workspace: '+(scope.mode==='local'?'Local profile':'Verified Pono member')):'Loading workspace…'}</p>
     {message&&<p role="status">{message}</p>}
     {scope&&!scope.available?<p>The selected workspace is locked. Return to Journal &amp; ledger to change its scope.</p>:<>
       <h4>Reusable templates</h4>

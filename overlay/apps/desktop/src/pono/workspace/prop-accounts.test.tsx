@@ -36,6 +36,8 @@ describe('Native prop account workspace',()=>{
   it('adds a preset in the selected scope only, then opens an observed account',async()=>{
     const {bridge}=mock();vi.stubGlobal('hermesDesktop',bridge)
     render(<PropAccounts/>)
+    expect(screen.getByText(/Manage plan rules, phases, observed drawdown, payouts and fees on this computer/)).toBeTruthy()
+    expect(screen.queryByText(/No broker connections or automatic trading/)).toBeNull()
     fireEvent.click(await screen.findByRole('button',{name:'Add preset'}))
     await waitFor(()=>expect(bridge.ponoPropAccounts).toHaveBeenCalledWith({command:'create-template',scopeGeneration:3,record:example}))
     await screen.findByText('Saved locally.')

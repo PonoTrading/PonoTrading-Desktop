@@ -196,7 +196,7 @@ export default function TradingWorkspace() {
                   </Card>
                   <Card title="Data connections" status="Optional setup">
                     <p>
-                      Manage your own read-only data connections. No live feed is connected by opening this workspace.
+                      Discover broker and market data integrations. Choose your services and approve their permissions.
                     </p>
                     <Link className="pono-workbench-action" to={connectionsHref}>
                       <Plug size={16} aria-hidden /> Manage connections
@@ -311,7 +311,6 @@ export default function TradingWorkspace() {
         )}
 
         <footer className="pono-workbench-footer">
-          <span>Research and review only. This workspace does not route orders.</span>
           <WebAction href={repoDocs}>Desktop docs</WebAction>
         </footer>
       </div>
