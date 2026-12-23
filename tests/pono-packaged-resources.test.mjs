@@ -43,7 +43,7 @@ function configuration(variant) {
 const required = {
   'pono-bars': [
     'SKILL.md', 'requirements-parquet.txt', 'example.csv',
-    'scripts/bars.py', 'scripts/import_vendor_bars.py', 'scripts/import_workbook_bars.py', 'scripts/import_mapped_csv.py', 'scripts/chart_window.py', 'scripts/chart_index.py', 'scripts/chart_indicators.py',
+    'scripts/bars.py', 'scripts/import_vendor_bars.py', 'scripts/import_workbook_bars.py', 'scripts/import_mapped_csv.py', 'scripts/chart_window.py', 'scripts/chart_index.py', 'scripts/session_date_index.py', 'scripts/chart_indicators.py',
     'scripts/session_study.py', 'scripts/market_structure.py', 'scripts/compare_series.py', 'examples/session-study/bars.csv', 'examples/session-study/windows.csv'
   ],
   'pono-ledger': [
@@ -124,6 +124,11 @@ test('lookups succeed from a resources-only staging directory', () => {
     assert.equal(compared.alignment.matched,2)
     assert.equal(compared.returns.sample_size,1)
     assert.equal(compared.returns.pearson,null)
+    const dateCsv=path.join(resourceRoot,'session-date.csv'), dateIndex=path.join(resourceRoot,'session-date.sqlite3')
+    writeFileSync(dateCsv,'date,open,high,low,close\n2024-02-29,100,102,99,101\n2024-03-08,101,103,100,102\n')
+    const dateArgs=[dateCsv,'--index',dateIndex,'--symbol','ES','--source','synthetic','--period','weekly']
+    assert.equal(JSON.parse(run('pono-bars/scripts/session_date_index.py','build',...dateArgs)).count,2)
+    assert.deepEqual(JSON.parse(run('pono-bars/scripts/session_date_index.py','query',...dateArgs,'--start','2024-02-29','--end','2024-03-08')).bars.map(b=>b.session_date),['2024-02-29','2024-03-08'])
     run('pono-bars/scripts/chart_indicators.py', '--help')
     run('pono-bars/scripts/import_workbook_bars.py', '--help')
     const book = path.join(resourceRoot, 'synthetic.xlsx')

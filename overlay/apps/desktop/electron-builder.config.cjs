@@ -155,7 +155,7 @@ module.exports = {
       to: 'pono-bars',
       filter: [
         'SKILL.md', 'requirements-parquet.txt', 'example.csv',
-        'scripts/bars.py', 'scripts/import_vendor_bars.py', 'scripts/import_workbook_bars.py', 'scripts/import_mapped_csv.py', 'scripts/chart_window.py', 'scripts/chart_index.py', 'scripts/chart_indicators.py',
+        'scripts/bars.py', 'scripts/import_vendor_bars.py', 'scripts/import_workbook_bars.py', 'scripts/import_mapped_csv.py', 'scripts/chart_window.py', 'scripts/chart_index.py', 'scripts/session_date_index.py', 'scripts/chart_indicators.py',
         'scripts/session_study.py', 'scripts/market_structure.py', 'scripts/compare_series.py', 'examples/session-study/bars.csv', 'examples/session-study/windows.csv'
       ]
     },

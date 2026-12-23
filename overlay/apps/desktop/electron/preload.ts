@@ -70,6 +70,16 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     ipcRenderer.on('hermes:pono-cross-series:invalidated', listener)
     return () => ipcRenderer.removeListener('hermes:pono-cross-series:invalidated', listener)
   },
+  ponoSessionDatePick: () => ipcRenderer.invoke('hermes:pono-session-date:pick'),
+  ponoSessionDateBuild: (options: unknown) => ipcRenderer.invoke('hermes:pono-session-date:build', options),
+  ponoSessionDateQuery: (options: unknown) => ipcRenderer.invoke('hermes:pono-session-date:query', options),
+  ponoSessionDateCancel: () => ipcRenderer.invoke('hermes:pono-session-date:cancel'),
+  ponoSessionDateRelease: (token: string) => ipcRenderer.invoke('hermes:pono-session-date:release', token),
+  onPonoSessionDateInvalidated: (callback: () => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('hermes:pono-session-date:invalidated', listener)
+    return () => ipcRenderer.removeListener('hermes:pono-session-date:invalidated', listener)
+  },
   ponoSessionStudyPick: (role: unknown) => ipcRenderer.invoke('hermes:pono-session-study:pick', role),
   ponoSessionStudyExample: () => ipcRenderer.invoke('hermes:pono-session-study:example'),
   ponoMarketStructureRun: (options: unknown) => ipcRenderer.invoke('hermes:pono-session-study:run-structure', options),

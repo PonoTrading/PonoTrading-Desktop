@@ -477,3 +477,15 @@ describe('PonoTrading workspace', () => {
     expect(analyze).not.toHaveBeenCalled()
   })
 })
+
+it('keeps the date-only chart distinct from intraday and file-check navigation',async()=>{
+ vi.stubGlobal('hermesDesktop',undefined)
+ show('?tab=price-history&view=chart')
+ const nav=screen.getByRole('navigation',{name:'Price history tools'})
+ fireEvent.click(within(nav).getByRole('link',{name:'Daily / weekly / monthly'}))
+ expect(await screen.findByText('The date-only viewer requires the desktop file tool.')).toBeTruthy()
+ expect(within(nav).getByRole('link',{name:'Daily / weekly / monthly'}).getAttribute('aria-current')).toBe('page')
+ fireEvent.click(within(nav).getByRole('link',{name:'Chart'}))
+ expect(await screen.findByRole('region',{name:'Chart your own data'})).toBeTruthy()
+ expect(within(nav).getByRole('link',{name:'Chart'}).getAttribute('aria-current')).toBe('page')
+})

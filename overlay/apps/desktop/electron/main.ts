@@ -448,6 +448,7 @@ import { registerPonoChartIpc } from './pono-chart-bridge'
 import { createFundedFlowReader } from './pono-fundedflow'
 import { registerPonoFundedFlowIpc } from './pono-fundedflow-bridge'
 import { registerPonoResearchIpc } from './pono-research-bridge'
+import { registerPonoSessionDateIpc } from './pono-session-date-bridge'
 import { registerPonoSessionStudyIpc } from './pono-session-study-bridge'
 import { registerPonoCrossSeriesIpc } from './pono-cross-series-bridge'
 import { registerPonoStoreIpc } from './pono-store-bridge'
@@ -15794,6 +15795,13 @@ const invalidatePonoChart = registerPonoChartIpc(ipcMain, {
   runtime: resolvePonoLocalPython,
   onProgress: (owner, state) => { if (!owner.isDestroyed()) owner.send('hermes:pono-chart:progress', state) }
 })
+const invalidatePonoSessionDate = registerPonoSessionDateIpc(ipcMain, {
+  expectedUrl: ponoAuthorizedRendererUrl,
+  isWindowTrusted: event => event.sender === mainWindow?.webContents,
+  skillDir: () => ponoSkillDir('pono-bars'),
+  pick: event => selectPonoLocalPath(event, 'chart'),
+  runtime: resolvePonoLocalPython
+})
 const invalidatePonoSessionStudy = registerPonoSessionStudyIpc(ipcMain, {
   expectedUrl: ponoAuthorizedRendererUrl,
   isWindowTrusted: event => event.sender === mainWindow?.webContents,
@@ -15848,11 +15856,13 @@ function ponoStoreScopeChanged(cause: 'account' | 'profile') {
   invalidatePonoStore(cause)
   invalidatePonoChart()
   invalidatePonoSessionStudy()
+  invalidatePonoSessionDate()
   invalidatePonoCrossSeries()
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('hermes:pono-store:scope-changed')
     mainWindow.webContents.send('hermes:pono-chart:invalidated')
     mainWindow.webContents.send('hermes:pono-session-study:invalidated')
+    mainWindow.webContents.send('hermes:pono-session-date:invalidated')
     mainWindow.webContents.send('hermes:pono-cross-series:invalidated')
   }
 }

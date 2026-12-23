@@ -15,6 +15,7 @@ import { LedgerAnalytics } from './ledger-analytics'
 import { JournalStore } from './journal-store'
 import { LocalLedger } from './local-ledger'
 import { NativeNotebook } from './native-notebook'
+import { SessionDateChart } from './session-date-chart'
 import { PriceChart } from './price-chart'
 import { PriceHistory } from './price-history'
 import { PropAccounts } from './prop-accounts'
@@ -105,7 +106,7 @@ function Card({ status, title, children }: { status: string; title: string; chil
 export default function TradingWorkspace() {
   const [params] = useSearchParams()
   const portal = usePortalShell()
-  const priceTool = params.get('view') === 'chart' ? 'chart' : 'check'
+  const priceTool = params.get('view') === 'session-dates' ? 'dates' : params.get('view') === 'chart' ? 'chart' : 'check'
   const propView = params.get('view') === 'prop-accounts'
   const analyticsView = params.get('view') === 'analytics'
   const propHref = `${sectionHref('journal')}&view=prop-accounts`
@@ -223,8 +224,9 @@ export default function TradingWorkspace() {
                   >
                     Chart
                   </Link>
+                  <Link className="pono-workbench-action" to={sectionHref('price-history')+'&view=session-dates'} aria-current={priceTool==='dates'?'page':undefined}>Daily / weekly / monthly</Link>
                 </nav>
-                {priceTool === 'chart' ? <PriceChart /> : <PriceHistory />}
+                {priceTool === 'dates' ? <SessionDateChart /> : priceTool === 'chart' ? <PriceChart /> : <PriceHistory />}
               </>
             )}
             {active.id === 'research' && (
