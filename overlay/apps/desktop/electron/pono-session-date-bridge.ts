@@ -29,7 +29,7 @@ function cleanManifest(v:Row,m:Meta):Row|null{
     v.first_date>v.last_date)return null
   return {schema,mode,state:'ready',...m,count:v.count,duplicates:v.duplicates,first_date:v.first_date,last_date:v.last_date,coverage:'observed-only'}
 }
-function cleanPage(v:Row,m:Meta,start:string,end:string,manifest:Row):Row|null{
+function cleanPage(v:Row,m:Meta,start:string,end:string,manifest:Row,direction:unknown,cursor:unknown):Row|null{
   if(v.schema!==schema||v.mode!==mode||v.symbol!==m.symbol||v.source!==m.source||v.period!==m.period||
     v.start_date!==start||v.end_date_inclusive!==end||!Array.isArray(v.bars)||v.bars.length>limit)return null
   const coverage=row(v.coverage)
@@ -39,13 +39,26 @@ function cleanPage(v:Row,m:Meta,start:string,end:string,manifest:Row):Row|null{
   for(const raw of v.bars){
     const b=row(raw)
     if(!b||!sessionDate(b.session_date)||b.session_date<start||b.session_date>end||b.session_date<=last||
+       (typeof cursor==='string'&&(direction==='backward'?b.session_date>=cursor:b.session_date<=cursor))||
        !finite(b.open)||!finite(b.high)||!finite(b.low)||!finite(b.close)||b.low>Math.min(b.open,b.close)||b.high<Math.max(b.open,b.close)||
        !(b.volume===null||finite(b.volume)&&b.volume>=0))return null
     last=b.session_date;bars.push({session_date:b.session_date,open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume})
   }
-  if(v.first_date!==(bars[0]?.session_date??null)||v.last_date!==(bars.at(-1)?.session_date??null)||
-    (v.next_start_date!==null&&(!sessionDate(v.next_start_date)||bars.length!==limit||v.next_start_date<=last||v.next_start_date>end)))return null
-  return {schema,mode,...m,start_date:start,end_date_inclusive:end,first_date:v.first_date,last_date:v.last_date,next_start_date:v.next_start_date,
+  const first=bars[0]?.session_date??null,lastDate=bars.at(-1)?.session_date??null
+  const explicit=direction!==undefined,old=v.older_cursor,newer=v.newer_cursor,next=v.next_start_date
+  if(v.first_date!==first||v.last_date!==lastDate||
+    (explicit&&old!==null&&(!sessionDate(old)||old!==first||old<=start))||
+    (explicit&&newer!==null&&(!sessionDate(newer)||newer!==lastDate||newer>=end))||
+    (next!==null&&(!sessionDate(next)||!bars.length||next<=last||next>end||(!explicit&&bars.length!==limit)))||
+    (explicit&&(newer===null)!==(next===null))||
+    (!bars.length&&(next!==null||explicit&&(old!==null||newer!==null))))return null
+  const backwards=direction==='backward'
+  if(explicit&&bars.length&&(
+    (!cursor&&(backwards?newer!==null:old!==null))||
+    (cursor&&(backwards?newer===null||next!==cursor:old===null))||
+    (bars.length<limit&&(backwards?old!==null:newer!==null))))return null
+  return {schema,mode,...m,start_date:start,end_date_inclusive:end,first_date:first,last_date:lastDate,next_start_date:next,
+    ...(explicit?{older_cursor:old,newer_cursor:newer}:{}),
     bars,coverage:{status:'observed-only',observed_count:bars.length,duplicates:coverage.duplicates}}
 }
 export function registerPonoSessionDateIpc(ipc:Pick<IpcMain,'handle'>,options:Options):()=>void {
@@ -93,11 +106,14 @@ export function registerPonoSessionDateIpc(ipc:Pick<IpcMain,'handle'>,options:Op
   async function operation(e:IpcMainInvokeEvent,raw:unknown,build:boolean):Promise<Analysis>{
     if(!permitted(e))return denied();if(active)return busy()
     const v=row(raw)
-    if(!v||Object.keys(v).some(k=>!(build?['token','symbol','source','period','confirmedClosed']:['token','start','end']).includes(k)))return invalid()
+    if(!v||Object.keys(v).some(k=>!(build?['token','symbol','source','period','confirmedClosed']:['token','start','end','direction','cursor']).includes(k)))return invalid()
     const g=grants.get(e.sender)
     if(!g||g.token!==v.token||Date.now()>=g.expires)return expired()
     const m=build?metadata(v):g.meta
     if(!m||(!build&&(!g.dir||!g.manifest||!sessionDate(v.start)||!sessionDate(v.end)||v.start>v.end)))return invalid()
+    if(!build&&((v.direction!==undefined&&v.direction!=='forward'&&v.direction!=='backward')||
+      (v.cursor!==undefined&&(v.direction===undefined||!sessionDate(v.cursor)||
+        v.cursor<(v.start as string)||v.cursor>(v.end as string)))))return invalid()
     const controller=new AbortController(),gen=generation;active={owner:e.sender,controller,grant:g};touch(g)
     const current=()=>!controller.signal.aborted&&gen===generation&&permitted(e)&&grants.get(e.sender)===g
     try{
@@ -110,14 +126,14 @@ export function registerPonoSessionDateIpc(ipc:Pick<IpcMain,'handle'>,options:Op
       if(!current()||!g.dir)return expired()
       const result=await runLocalJson({runtime,script:path.join(options.skillDir(),'scripts','session_date_index.py'),trustedSiblingImport:true,
         args:[build?'build':'query',g.file,'--index='+path.join(g.dir,'sessions.sqlite3'),...metaArgs(m),
-          ...(build?[]:['--start='+v.start,'--end='+v.end,'--limit='+limit])],signal:controller.signal,ms:180_000,limit:128*1024,
+          ...(build?[]:['--start='+v.start,'--end='+v.end,'--limit='+limit,...(v.direction?['--direction='+v.direction]:[]),...(v.cursor?['--cursor='+v.cursor]:[])])],signal:controller.signal,ms:180_000,limit:128*1024,
         failure:stderr=>/pyarrow/i.test(stderr)?fail('parquet-runtime','Parquet requires local PyArrow. CSV works without it.'):
           fail('invalid-bars','Check exact YYYY-MM-DD labels, closed OHLC bars, symbol, source, native period and duplicates.')})
       if(!current())return controller.signal.aborted&&gen===generation&&grants.get(e.sender)===g?fail('cancelled','Session-date operation stopped.'):expired()
       if(!result.ok)return result
       if(!await unchanged(g)){dispose(g);return changed()}
       if(!current())return controller.signal.aborted&&gen===generation&&grants.get(e.sender)===g?fail('cancelled','Session-date operation stopped.'):expired()
-      const clean=build?cleanManifest(result.result,m):cleanPage(result.result,m,v.start as string,v.end as string,g.manifest!)
+      const clean=build?cleanManifest(result.result,m):cleanPage(result.result,m,v.start as string,v.end as string,g.manifest!,v.direction,v.cursor)
       if(!clean)return fail('invalid-output','The session-date reader returned an invalid result.')
       if(build){g.meta=m;g.manifest=clean}
       return {ok:true,result:clean}

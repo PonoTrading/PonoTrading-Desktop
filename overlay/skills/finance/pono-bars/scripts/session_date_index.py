@@ -286,11 +286,41 @@ def build(path, index, symbol, source, period):
     return result
 
 
-def query(path, index, symbol, source, period, start, end, limit):
+def observed_page(db, start, end, limit, direction, cursor):
+    if cursor is not None:
+        if not start <= cursor <= end or db.execute(
+                'SELECT 1 FROM session WHERE d=? LIMIT 1', (cursor,)).fetchone() is None:
+            raise ValueError('Session cursor must be an observed label inside the requested range')
+    backward = direction == 'backward'
+    # Both clauses are selected exclusively from constants, never input SQL.
+    predicate = (' AND d<?' if backward else ' AND d>?') if cursor is not None else ''
+    order = ' DESC' if backward else ' ASC'
+    bounds = (start, end, cursor) if cursor is not None else (start, end)
+    rows = db.execute('SELECT d,o,h,l,c,v,duplicates FROM session WHERE d>=? AND d<=?' +
+                      predicate + ' ORDER BY d' + order + ' LIMIT ?', (*bounds, limit)).fetchall()
+    if backward:
+        rows.reverse()
+    if not rows:
+        return rows, None, None, None
+    first, last = rows[0][0], rows[-1][0]
+    older = db.execute('SELECT d FROM session WHERE d>=? AND d<? ORDER BY d DESC LIMIT 1',
+                       (start, first)).fetchone()
+    newer = db.execute('SELECT d FROM session WHERE d>? AND d<=? ORDER BY d LIMIT 1',
+                       (last, end)).fetchone()
+    return rows, first if older else None, last if newer else None, newer[0] if newer else None
+
+
+def query(path, index, symbol, source, period, start, end, limit, direction=None, cursor=None):
     symbol, source, period = labels(symbol, source, period)
     start, end = session_date(start), session_date(end)
     if start > end:
         raise ValueError('Session date range end must not precede start')
+    if direction is not None and direction not in ('backward', 'forward'):
+        raise ValueError('Session direction must be backward or forward')
+    if cursor is not None:
+        if direction is None:
+            raise ValueError('Session cursor requires an explicit direction')
+        cursor = session_date(cursor)
     if type(limit) is not int or not 1 <= limit <= MAX_PAGE:
         raise ValueError(f'Session page limit must be 1–{MAX_PAGE} observed bars')
     check_index_path(index)
@@ -308,9 +338,13 @@ def query(path, index, symbol, source, period, start, end, limit):
         if (m['schema'] != SCHEMA or m['mode'] != 'session-date-indexed' or m['state'] != 'ready' or
                 (m['symbol'], m['source'], m['period']) != (symbol, source, period)):
             raise ValueError('Symbol, source or period disagrees with the selected session index')
-        rows = db.execute('SELECT d,o,h,l,c,v,duplicates FROM session '
-                          'WHERE d>=? AND d<=? ORDER BY d LIMIT ?', (start, end, limit + 1)).fetchall()
-        nxt = rows[limit][0] if len(rows) > limit else None
+        if direction is None:
+            # Preserve the legacy forward inclusive-start paging response.
+            rows = db.execute('SELECT d,o,h,l,c,v,duplicates FROM session '
+                              'WHERE d>=? AND d<=? ORDER BY d LIMIT ?', (start, end, limit + 1)).fetchall()
+            nxt = rows[limit][0] if len(rows) > limit else None
+        else:
+            rows, older_cursor, newer_cursor, nxt = observed_page(db, start, end, limit, direction, cursor)
         bars = []
         duplicates = 0
         for d, o, h, l, c, v, n in rows[:limit]:
@@ -320,10 +354,13 @@ def query(path, index, symbol, source, period, start, end, limit):
             duplicates += n
     if source_identity(path) != expected or index_identity(index) != index_before:
         raise ValueError('Source or index changed during session read; reopen the selected export')
-    return dict(schema=SCHEMA, mode='session-date-indexed', symbol=symbol, source=source, period=period,
+    result = dict(schema=SCHEMA, mode='session-date-indexed', symbol=symbol, source=source, period=period,
                 start_date=start, end_date_inclusive=end, first_date=bars[0]['session_date'] if bars else None,
                 last_date=bars[-1]['session_date'] if bars else None, next_start_date=nxt, bars=bars,
                 coverage=dict(status='observed-only', observed_count=len(bars), duplicates=duplicates))
+    if direction is not None:
+        result.update(older_cursor=older_cursor, newer_cursor=newer_cursor)
+    return result
 
 
 def main():
@@ -340,6 +377,9 @@ def main():
     get.add_argument('--start', required=True, help='Inclusive session date YYYY-MM-DD')
     get.add_argument('--end', required=True, help='Inclusive session date YYYY-MM-DD')
     get.add_argument('--limit', type=int, default=360)
+    get.add_argument('--direction', choices=('backward', 'forward'),
+                     help='Explicit observed-row traversal; backward without cursor opens latest page')
+    get.add_argument('--cursor', help='Exclusive existing session-date label in requested range; requires direction')
     args = parser.parse_args()
 
     def cancel(_signum, _frame):
@@ -350,7 +390,7 @@ def main():
     signal.signal(signal.SIGTERM, cancel)
     try:
         common = (args.file, args.index, args.symbol, args.source, args.period)
-        result = build(*common) if args.operation == 'build' else query(*common, args.start, args.end, args.limit)
+        result = build(*common) if args.operation == 'build' else query(*common, args.start, args.end, args.limit, args.direction, args.cursor)
         print(json.dumps(result, allow_nan=False))
     except KeyboardInterrupt:
         parser.exit(130, 'Session index operation cancelled\n')

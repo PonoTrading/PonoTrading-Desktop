@@ -2,12 +2,13 @@ import {useEffect,useRef,useState} from 'react'
 type Period='daily'|'weekly'|'monthly'
 type Bar={session_date:string;open:number;high:number;low:number;close:number;volume:number|null}
 type Manifest={symbol:string;source:string;period:Period;count:number;duplicates:number;first_date:string;last_date:string}
-type Page={bars:Bar[];next_start_date:string|null;start_date:string;end_date_inclusive:string;coverage:{observed_count:number;duplicates:number}}
+type Direction='forward'|'backward'
+type Page={bars:Bar[];next_start_date:string|null;older_cursor:string|null;newer_cursor:string|null;start_date:string;end_date_inclusive:string;coverage:{observed_count:number;duplicates:number}}
 type Failure={ok:false;error:{code:string;message:string}}
 type Selection={token:string;name:string;format:string}
 type Result<T>={ok:true;result:T}|Failure
 type Bridge={ponoSessionDatePick?:()=>Promise<{ok:true;selection:Selection}|Failure>;ponoSessionDateBuild?:(x:{token:string;symbol:string;source:string;period:Period;confirmedClosed:boolean})=>Promise<Result<Manifest>>;
-  ponoSessionDateQuery?:(x:{token:string;start:string;end:string})=>Promise<Result<Page>>;ponoSessionDateCancel?:()=>Promise<boolean>;ponoSessionDateRelease?:(t:string)=>Promise<boolean>;onPonoSessionDateInvalidated?:(cb:()=>void)=>(()=>void)}
+  ponoSessionDateQuery?:(x:{token:string;start:string;end:string;direction:Direction;cursor?:string})=>Promise<Result<Page>>;ponoSessionDateCancel?:()=>Promise<boolean>;ponoSessionDateRelease?:(t:string)=>Promise<boolean>;onPonoSessionDateInvalidated?:(cb:()=>void)=>(()=>void)}
 const action='pono-workbench-action'
 export function SessionDatePlot({bars}:{bars:Bar[]}){
   const [hover,setHover]=useState<number|null>(null)
@@ -44,7 +45,7 @@ export function SessionDatePlot({bars}:{bars:Bar[]}){
 export function SessionDateChart(){
   const bridge=window.hermesDesktop as (typeof window.hermesDesktop&Bridge)|undefined
   const [selected,setSelected]=useState<Selection|null>(null),[symbol,setSymbol]=useState(''),[source,setSource]=useState(''),[period,setPeriod]=useState<Period|''>(''),[closed,setClosed]=useState(false)
-  const [manifest,setManifest]=useState<Manifest|null>(null),[page,setPage]=useState<Page|null>(null),[start,setStart]=useState(''),[end,setEnd]=useState(''),[previous,setPrevious]=useState<string[]>([])
+  const [manifest,setManifest]=useState<Manifest|null>(null),[page,setPage]=useState<Page|null>(null),[start,setStart]=useState(''),[end,setEnd]=useState('')
   const [busy,setBusy]=useState(false),[error,setError]=useState('')
   const token=useRef<string|null>(null),epoch=useRef(0)
   useEffect(()=>{const off=bridge?.onPonoSessionDateInvalidated?.(()=>{epoch.current++;token.current=null;setSelected(null);setManifest(null);setPage(null);setClosed(false);setBusy(false);setError('Workspace changed. Select the file again.')})
@@ -55,17 +56,17 @@ export function SessionDateChart(){
     try{const r=await bridge.ponoSessionDatePick!();if(id!==epoch.current){if(r.ok)void bridge.ponoSessionDateRelease?.(r.selection.token);return}
       if(!r.ok){if(r.error.code!=='cancelled')fail(r.error);return}token.current=r.selection.token;setSelected(r.selection);setManifest(null);setPage(null);setClosed(false)}
     catch{if(id===epoch.current)setError('The file picker did not return.')}finally{if(id===epoch.current)setBusy(false)}}
-  const query=async(s:string,e:string,history:string[],id:number)=>{
-    const r=await bridge.ponoSessionDateQuery!({token:token.current!,start:s,end:e})
+  const query=async(s:string,e:string,direction:Direction,cursor:string|undefined,id:number)=>{
+    const r=await bridge.ponoSessionDateQuery!({token:token.current!,start:s,end:e,direction,...(cursor?{cursor}:{})})
     if(id!==epoch.current)return
-    if(!r.ok){fail(r.error);return}setPage(r.result);setPrevious(history);setStart(s);setEnd(e)
+    if(!r.ok){if(r.error.code!=='cancelled')fail(r.error);return}setPage(r.result)
   }
   const build=async()=>{if(busy||!selected||!closed||!period)return;const id=++epoch.current;setBusy(true);setError('');setManifest(null);setPage(null)
     try{const r=await bridge.ponoSessionDateBuild!({token:selected.token,symbol:symbol.trim(),source:source.trim(),period,confirmedClosed:closed})
-      if(id!==epoch.current)return;if(!r.ok){fail(r.error);return}setManifest(r.result);setStart(r.result.first_date);setEnd(r.result.last_date);await query(r.result.first_date,r.result.last_date,[],id)}
+      if(id!==epoch.current)return;if(!r.ok){fail(r.error);return}setManifest(r.result);setStart(r.result.first_date);setEnd(r.result.last_date);await query(r.result.first_date,r.result.last_date,'backward',undefined,id)}
     catch{if(id===epoch.current)setError('The local date index could not be opened.')}finally{if(id===epoch.current)setBusy(false)}}
-  const load=async(s:string,e:string,h:string[])=>{if(busy||!manifest||!token.current)return;const id=++epoch.current;setBusy(true);setError('')
-    try{await query(s,e,h,id)}catch{if(id===epoch.current)setError('The date range could not be opened.')}finally{if(id===epoch.current)setBusy(false)}}
+  const load=async(s:string,e:string,direction:Direction,cursor?:string)=>{if(busy||!manifest||!token.current)return;const id=++epoch.current;setBusy(true);setError('')
+    try{await query(s,e,direction,cursor,id)}catch{if(id===epoch.current)setError('The date range could not be opened.')}finally{if(id===epoch.current)setBusy(false)}}
   const edit=()=>{setClosed(false);setPage(null);setManifest(null)}
   return <section className="pono-workbench-card" aria-label="Date-only session chart">
     <h3>Daily, weekly and monthly charts</h3><p>Use normalized CSV or Parquet containing exact YYYY-MM-DD labels and native closed OHLC bars. No conversion, aggregation or exchange-calendar completeness is inferred.</p>
@@ -81,15 +82,15 @@ export function SessionDateChart(){
     {error&&<p role="alert">{error}</p>}
     {manifest&&<>
       <p>{manifest.symbol} · {manifest.period} · {manifest.source} · {manifest.count} observed labels · {manifest.duplicates} identical duplicates · {manifest.first_date} – {manifest.last_date}</p>
-      <form className="pono-workbench-form" onSubmit={e=>{e.preventDefault();void load(start,end,[])}}>
+      <form className="pono-workbench-form" onSubmit={e=>{e.preventDefault();void load(start,end,'backward')}}>
         <label>Start date (inclusive) <input type="date" required value={start} onChange={e=>setStart(e.target.value)} disabled={busy}/></label>
         <label>End date (inclusive) <input type="date" required value={end} onChange={e=>setEnd(e.target.value)} disabled={busy}/></label>
-        <button className={action} disabled={busy}>Load date range</button>
+        <button className={action} disabled={busy}>Load latest in date range</button>
       </form>
-      {page&&<><p>{page.coverage.observed_count} observed dates on this page · {page.coverage.duplicates} identical duplicates. No expected or missing counts.</p>
-        <SessionDatePlot key={page.start_date+':'+page.end_date_inclusive} bars={page.bars}/>
-        <div className="pono-workbench-actions"><button type="button" className={action} disabled={busy||!previous.length} onClick={()=>void load(previous.at(-1)!,page.end_date_inclusive,previous.slice(0,-1))}>Previous page</button>
-        <button type="button" className={action} disabled={busy||!page.next_start_date} onClick={()=>void load(page.next_start_date!,page.end_date_inclusive,[...previous,page.start_date])}>Next page</button></div></>}
+      {page&&<><p>{page.coverage.observed_count} observed dates on this page · {page.coverage.duplicates} identical duplicates. No expected or missing counts. {page.bars.length>0&&('Showing '+page.bars[0].session_date+' – '+page.bars.at(-1)!.session_date+'.')}</p>
+        <SessionDatePlot key={page.start_date+':'+page.end_date_inclusive+':'+(page.bars[0]?.session_date??'empty')} bars={page.bars}/>
+        <div className="pono-workbench-actions"><button type="button" className={action} disabled={busy||!page.older_cursor} onClick={()=>void load(page.start_date,page.end_date_inclusive,'backward',page.older_cursor!)}>Earlier dates</button>
+        <button type="button" className={action} disabled={busy||!page.newer_cursor} onClick={()=>void load(page.start_date,page.end_date_inclusive,'forward',page.newer_cursor!)}>Later dates</button></div></>}
     </>}
   </section>
 }

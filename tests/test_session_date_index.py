@@ -76,6 +76,82 @@ class SessionDateTests(unittest.TestCase):
         self.assertIsNone(empty['last_date'])
         self.assertIsNone(empty['next_start_date'])
 
+    def test_cursor_navigation_sparse_leap_day_and_page_duplicates(self):
+        self.result(self.run_cli('build'))
+        bounds = ('2024-02-29', '2024-03-08')
+        legacy = self.result(self.query(*bounds, '--limit', '2'))
+        self.assertNotIn('older_cursor', legacy)
+        self.assertNotIn('newer_cursor', legacy)
+        latest = self.result(self.query(*bounds, '--limit', '2', '--direction', 'backward'))
+        self.assertEqual([bar['session_date'] for bar in latest['bars']], ['2024-03-04', '2024-03-08'])
+        self.assertEqual(latest['older_cursor'], '2024-03-04')
+        self.assertIsNone(latest['newer_cursor'])
+        self.assertIsNone(latest['next_start_date'])
+        self.assertEqual(latest['coverage'], dict(status='observed-only', observed_count=2, duplicates=0))
+        older = self.result(self.query(*bounds, '--limit', '2', '--direction', 'backward',
+                                       '--cursor', latest['older_cursor']))
+        self.assertEqual([bar['session_date'] for bar in older['bars']], ['2024-02-29'])
+        self.assertIsNone(older['older_cursor'])
+        self.assertEqual(older['newer_cursor'], '2024-02-29')
+        self.assertEqual(older['next_start_date'], '2024-03-04')
+        self.assertEqual(older['coverage'], dict(status='observed-only', observed_count=1, duplicates=1))
+        after = self.result(self.query(*bounds, '--limit', '2', '--direction', 'forward',
+                                       '--cursor', older['newer_cursor']))
+        self.assertEqual(after, latest)
+        forward = self.result(self.query(*bounds, '--limit', '2', '--direction', 'forward'))
+        self.assertEqual({k: v for k, v in forward.items() if k not in ('older_cursor','newer_cursor')}, legacy)
+        self.assertIsNone(forward['older_cursor'])
+        self.assertEqual(forward['newer_cursor'], '2024-03-04')
+
+    def test_cursor_empty_one_full_and_invalid_requests(self):
+        self.result(self.run_cli('build'))
+        for direction in ('backward', 'forward'):
+            with self.subTest(direction=direction):
+                empty = self.result(self.query('2024-03-01','2024-03-03','--direction',direction))
+                self.assertEqual(empty['bars'], [])
+                self.assertIsNone(empty['older_cursor'])
+                self.assertIsNone(empty['newer_cursor'])
+                single = self.result(self.query('2024-02-29','2024-02-29','--limit','1','--direction',direction))
+                self.assertEqual([b['session_date'] for b in single['bars']], ['2024-02-29'])
+                self.assertIsNone(single['older_cursor'])
+                self.assertIsNone(single['newer_cursor'])
+                full = self.result(self.query('2024-02-29','2024-03-08','--limit','3','--direction',direction))
+                self.assertEqual(len(full['bars']), 3)
+                self.assertIsNone(full['older_cursor'])
+                self.assertIsNone(full['newer_cursor'])
+                self.assertIsNone(full['next_start_date'])
+        empty = self.result(self.query('2024-02-29','2024-03-08','--direction','backward','--cursor','2024-02-29'))
+        self.assertEqual(empty['bars'], [])
+        self.assertIsNone(empty['older_cursor'])
+        self.assertIsNone(empty['newer_cursor'])
+        self.reject(self.query('2024-02-29','2024-03-08','--cursor','2024-03-04'), 'explicit direction')
+        self.reject(self.query('2024-02-29','2024-03-08','--direction','sideways'), 'invalid choice')
+        for cursor in ('2024-03-01', '2024-03-10'):
+            self.reject(self.query('2024-02-29','2024-03-08','--direction','backward','--cursor',cursor),
+                        'observed label inside')
+        self.reject(self.query('2024-03-04','2024-03-08','--direction','forward','--cursor','2024-02-29'), 'observed label inside')
+        self.reject(self.query('2024-02-29','2024-03-08','--direction','forward','--cursor','2024-03-04T00:00:00Z'), 'YYYY-MM-DD')
+
+    def test_latest_120_then_older_five_and_back_exact_no_overlap(self):
+        first = date(2023,11,1)
+        labels = [(first + timedelta(days=2*i)).isoformat() for i in range(125)]
+        self.source(''.join(f'{d},1,2,0,1,0,DEMO,true\n' for d in reversed(labels)))
+        self.result(self.run_cli('build'))
+        bounds = (labels[0], labels[-1])
+        newest = self.result(self.query(*bounds,'--limit','120','--direction','backward'))
+        self.assertEqual([b['session_date'] for b in newest['bars']],labels[5:])
+        early = self.result(self.query(*bounds,'--limit','120','--direction','backward','--cursor',newest['older_cursor']))
+        self.assertEqual([b['session_date'] for b in early['bars']],labels[:5])
+        self.assertIsNone(early['older_cursor'])
+        self.assertEqual(early['newer_cursor'],labels[4])
+        self.assertEqual(early['next_start_date'],labels[5])
+        later = self.result(self.query(*bounds,'--limit','120','--direction','forward','--cursor',early['newer_cursor']))
+        self.assertEqual(later,newest)
+        with self.source_file.open('a') as file:
+            file.write(A)
+        self.reject(self.query(*bounds,'--limit','120','--direction','backward','--cursor',newest['older_cursor']),
+                    'no longer matches')
+
     def test_weekly_monthly_stated_labels_not_normalized(self):
         self.source('2024-01-12,1,2,0,1,,DEMO,true\n2024-02-29,1,2,0,1,,DEMO,true\n')
         for period in ('weekly', 'monthly'):

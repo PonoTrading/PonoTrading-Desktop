@@ -50,6 +50,18 @@ test('date labels, role isolation, malformed options, exact observed gaps/empty 
     const next=await call('query',{token:pagedToken,start:first.result.next_start_date,end:'2024-12-31'})
     assert.equal(next.result.bars.length,5);assert.equal(next.result.next_start_date,null)
     duringPick=()=>{void call('cancel')};assert.equal((await call('pick')).error.code,'cancelled');duringPick=()=>{}
+    const newest=await call('query',{token:pagedToken,start:'2024-01-01',end:'2024-12-31',direction:'backward'})
+    assert.equal(newest.ok,true,JSON.stringify(newest));assert.equal(newest.result.bars.length,120)
+    assert.equal(newest.result.older_cursor,'2024-01-06');assert.equal(newest.result.newer_cursor,null)
+    const older=await call('query',{token:pagedToken,start:'2024-01-01',end:'2024-12-31',direction:'backward',cursor:newest.result.older_cursor})
+    assert.equal(older.ok,true,JSON.stringify(older));assert.equal(older.result.bars.length,5)
+    assert.equal(older.result.next_start_date,'2024-01-06');assert.equal(older.result.newer_cursor,'2024-01-05');assert.equal(older.result.older_cursor,null)
+    const newer=await call('query',{token:pagedToken,start:'2024-01-01',end:'2024-12-31',direction:'forward',cursor:older.result.newer_cursor})
+    assert.deepEqual(newer.result.bars,newest.result.bars)
+    assert.equal((await call('query',{token:pagedToken,start:'2024-01-01',end:'2024-12-31',cursor:'2024-01-05'})).error.code,'invalid-options')
+    const emptyDirected=await call('query',{token:pagedToken,start:'2025-01-01',end:'2025-01-02',direction:'backward'})
+    assert.equal(emptyDirected.ok,true,JSON.stringify(emptyDirected))
+    assert.deepEqual(emptyDirected.result.bars,[]);assert.equal(emptyDirected.result.older_cursor,null);assert.equal(emptyDirected.result.newer_cursor,null)
     const fresh=await call('pick');invalidate()
     assert.equal((await call('build',{...m,token:fresh.selection.token})).error.code,'selection-expired')
   }finally{invalidate();await rm(temp,{recursive:true,force:true})}

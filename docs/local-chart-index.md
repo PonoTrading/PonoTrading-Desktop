@@ -52,6 +52,31 @@ bound; it is the first observed label omitted from the previous page, or null.
 This also permits a final date such as 9999-12-31 without requiring an
 impossible day after it.
 
+For newest-first or adjacent observed-row navigation, opt in with
+`--direction backward` or `--direction forward`. The default CLI behavior
+above is unchanged. Backward with no cursor selects the last N observed
+labels in the inclusive range; forward with no cursor selects the first N.
+Both return bars in ascending label order, regardless of traversal direction.
+Explicit-direction results additionally contain:
+
+- `older_cursor`: the first returned observed label, or null when no older
+  observed row exists within the original range.
+- `newer_cursor`: the last returned observed label, or null when no newer
+  observed row exists within the original range.
+
+To navigate older, keep the exact original inclusive bounds and limit, pass
+`--direction backward --cursor <older_cursor>`. To navigate newer, pass
+`--direction forward --cursor <newer_cursor>`. A cursor is exclusive in
+the requested direction, must be an observed label inside the range, and
+requires an explicit direction. These indexed range queries never derive
+a cursor from date arithmetic or a presumed exchange calendar. On an
+empty page both cursors are null. `next_start_date` still identifies the
+first observed successor after the page (or null); in explicit-direction
+mode it can be non-null even when a backward page has fewer than limit
+rows. Native consumers should use the two direction cursors, not treat
+a short backward page as proof that there is no newer data. Neither cursor
+field is included in a legacy query without direction.
+
 The distinct build manifest (`schema: "pono-session-date-index-v1"`,
 `mode: "session-date-indexed"`, `state: "ready"`) reports the explicit
 symbol/source/period, unique `count`, exact-numeric duplicate count
