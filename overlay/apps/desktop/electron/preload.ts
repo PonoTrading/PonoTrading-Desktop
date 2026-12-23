@@ -61,6 +61,14 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     ipcRenderer.on('hermes:pono-chart:invalidated', listener)
     return () => ipcRenderer.removeListener('hermes:pono-chart:invalidated', listener)
   },
+  ponoCrossSeriesPick: (role: unknown) => ipcRenderer.invoke('hermes:pono-cross-series:pick', role),
+  ponoCrossSeriesRun: (options: unknown) => ipcRenderer.invoke('hermes:pono-cross-series:run', options),
+  ponoCrossSeriesCancel: () => ipcRenderer.invoke('hermes:pono-cross-series:cancel'),
+  onPonoCrossSeriesInvalidated: (callback: () => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('hermes:pono-cross-series:invalidated', listener)
+    return () => ipcRenderer.removeListener('hermes:pono-cross-series:invalidated', listener)
+  },
   ponoSessionStudyPick: (role: unknown) => ipcRenderer.invoke('hermes:pono-session-study:pick', role),
   ponoSessionStudyExample: () => ipcRenderer.invoke('hermes:pono-session-study:example'),
   ponoMarketStructureRun: (options: unknown) => ipcRenderer.invoke('hermes:pono-session-study:run-structure', options),

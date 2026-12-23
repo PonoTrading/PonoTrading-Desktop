@@ -128,6 +128,12 @@ const pageTime = new Intl.DateTimeFormat('en-US', {
   timeZoneName: 'short'
 })
 
+// The browser represents milliseconds only. Do not round native sub-ms offsets
+// when deriving an adjacent chart request.
+function exactChartStamp(stamp: string) {
+  return explicitIso.test(stamp) && !/[1-9]/.test((stamp.match(/\.(\d+)(?:Z|[+-]\d{2}:\d{2})$/)?.[1] ?? '').slice(3))
+}
+
 function chartHints(metadata: ChartMetadata) {
   const first = Date.parse(metadata.first),
     last = Date.parse(metadata.last)
@@ -149,7 +155,9 @@ function chartHints(metadata: ChartMetadata) {
     measured,
     start: iso(start),
     end: end > start ? iso(end) : '',
-    count: metadata.count
+    count: metadata.count,
+    extent: metadata.state === 'ready' && metadata.mode === 'indexed' && confirmed && Number.isSafeInteger(metadata.count) && metadata.count > 0 && exactChartStamp(metadata.first) && exactChartStamp(metadata.last)
+      && (last - first) % (confirmed * 1000) === 0 ? { first, end: last + confirmed * 1000 } : null
   }
 }
 
@@ -179,7 +187,37 @@ function normalizationHints(receipt: NormalizationReceipt, mapping: HistoryMappi
         (mapping.rangeEnd ? !receipt.rangeEnd || Date.parse(receipt.rangeEnd) !== Date.parse(mapping.rangeEnd) : receipt.rangeEnd !== null)))) return null
   const recent = Math.max(first, last - (pageLimit - 1) * seconds * 1000)
   return { symbol: mapping.symbol, confirmed: seconds, measured: seconds, start: new Date(recent).toISOString(),
-    end: new Date(last + seconds * 1000).toISOString(), count: receipt.count }
+    end: new Date(last + seconds * 1000).toISOString(), count: receipt.count,
+    extent: exactChartStamp(receipt.first) && exactChartStamp(receipt.last) && (last - first) % (seconds * 1000) === 0 &&
+      (!receipt.rangeStart || first >= Date.parse(receipt.rangeStart)) &&
+      (!receipt.rangeEnd || last + seconds * 1000 <= Date.parse(receipt.rangeEnd))
+      ? { first, end: last + seconds * 1000 } : null }
+}
+
+// Adjacent windows use the verified selected file's observed extent, never
+// an inferred trading calendar. The manual requested-range paging remains separate.
+function historyWindow(
+  direction: 'earlier' | 'later', request: Request, page: ChartWindow,
+  hint: ReturnType<typeof chartHints>, grant: FileGrant | null
+): Request | null {
+  if (!hint?.extent || !hint.confirmed || !hint.symbol || grant?.token !== request.token ||
+      hint.symbol.toUpperCase() !== request.symbol.toUpperCase() ||
+      page.symbol.toUpperCase() !== request.symbol.toUpperCase() ||
+      hint.confirmed !== request.seconds || page.base_seconds !== request.seconds ||
+      page.bucket_seconds !== (request.aggregateSeconds ?? request.seconds)) return null
+  const { first, end } = hint.extent
+  const pageStart = Date.parse(page.start), pageEnd = Date.parse(page.end_exclusive)
+  const interval = request.seconds * 1000
+  const width = Math.min(request.limit, Math.floor(2_000_000 / (page.bucket_seconds / request.seconds))) * page.bucket_seconds * 1000
+  if (!exactChartStamp(page.start) || !exactChartStamp(page.end_exclusive) ||
+      !Number.isSafeInteger(width) || width < interval || !Number.isFinite(pageStart) ||
+      !Number.isFinite(pageEnd) || pageStart >= pageEnd ||
+      pageStart < first || pageEnd > end ||
+      (pageStart - first) % interval !== 0 || (pageEnd - first) % interval !== 0) return null
+  const start = direction === 'earlier' ? Math.max(first, pageStart - width) : pageEnd
+  const finish = direction === 'earlier' ? pageStart : Math.min(end, pageEnd + width)
+  if (finish <= start) return null
+  return { ...request, start: new Date(start).toISOString(), end: new Date(finish).toISOString() }
 }
 
 function readBridge(): Partial<ChartBridge> | undefined {
@@ -622,6 +660,7 @@ export function PriceChart() {
           setSnapshot(null)
           setRequest(null)
           setPrevious([])
+          setHint(null)
         }
         setError(response.error)
       }
@@ -636,6 +675,8 @@ export function PriceChart() {
     }
   }
 
+  const earlierHistory = request && snapshot && !previous.length ? historyWindow('earlier', request, snapshot, hint, grant) : null
+  const laterHistory = request && snapshot && !snapshot.next_start ? historyWindow('later', request, snapshot, hint, grant) : null
   const displayGrant = pending?.grant ?? grant
   const displayHint = pending?.hint ?? hint
   const displayNormalization = pending?.normalization ?? normalization
@@ -1022,6 +1063,15 @@ export function PriceChart() {
               >
                 Later page
               </button>
+            </div>
+          )}
+          {request && hint?.extent && (
+            <div className="pono-workbench-actions" aria-label="Selected file history">
+              <span>Browse earlier or later history in the selected file, one bounded window at a time. This does not change your entered date range.</span>
+              <button type="button" className={action} disabled={busy || !!replay.active || !earlierHistory}
+                onClick={() => earlierHistory && !replay.active && void load(earlierHistory, [])}>Earlier history</button>
+              <button type="button" className={action} disabled={busy || !!replay.active || !laterHistory}
+                onClick={() => laterHistory && !replay.active && void load(laterHistory, [])}>Later history</button>
             </div>
           )}
         </>

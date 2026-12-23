@@ -186,6 +186,57 @@ describe('Local historical chart', () => {
     )
   })
 
+  it('browses a confirmed large history in bounded adjacent windows, preserves explicit date inputs, and locks during replay', async () => {
+    const first = Date.parse('2025-01-01T00:00:00Z')
+    const stamp = (slot: number) => new Date(first + slot * 60000).toISOString()
+    const count = 300000
+    const chart = vi.fn(async (request) => {
+      const slots = (Date.parse(request.end) - Date.parse(request.start)) / 60000
+      return { ok: true, result: { ...basePage, start: request.start, end_exclusive: request.end,
+        bars: [0,1].map(slot => ({ ...basePage.bars[0], timestamp: new Date(Date.parse(request.start) + slot * 60000).toISOString() })),
+        coverage: { status: 'incomplete', expected_count: slots, observed_count: 2, missing_count: slots - 2 }, next_start: null } }
+    })
+    vi.stubGlobal('hermesDesktop', {
+      ponoChartWindow: chart, ponoChartPick: vi.fn().mockResolvedValue(picked),
+      ponoChartInspect: vi.fn().mockResolvedValue({ ok: true, result: { ...metadata, first: stamp(0), last: stamp(count - 1), count } })
+    })
+    render(<PriceChart />)
+    fireEvent.click(screen.getByRole('button', { name: 'Choose chart file' }))
+    await screen.findByRole('img', { name: /SAMPLE candlestick chart/ })
+    const earlier = () => screen.getByRole('button', { name: 'Earlier history' }) as HTMLButtonElement
+    const later = () => screen.getByRole('button', { name: 'Later history' }) as HTMLButtonElement
+    expect(earlier().disabled).toBe(false)
+    expect(later().disabled).toBe(true)
+    expect(chart.mock.calls[0][0]).toMatchObject({ start: stamp(count-360), end: stamp(count), limit: 360 })
+    await act(async () => { fireEvent.click(earlier()) })
+    expect(chart.mock.calls[1][0]).toMatchObject({ start: stamp(count-720), end: stamp(count-360), limit: 360 })
+    expect((screen.getByLabelText('Start (inclusive, with offset)') as HTMLInputElement).value).toBe(stamp(count-360))
+    expect(later().disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Start page replay' }))
+    expect(earlier().disabled).toBe(true)
+    expect(later().disabled).toBe(true)
+    fireEvent.click(later())
+    expect(chart).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Exit replay (show full page)' }))
+    await act(async () => { fireEvent.click(later()) })
+    expect(chart.mock.calls[2][0]).toMatchObject({ start: stamp(count-360), end: stamp(count), limit: 360 })
+    expect(later().disabled).toBe(true)
+    chart.mockResolvedValueOnce({ ok: false, error: { code: 'invalid', message: 'Fixture failure' } } as never)
+    await act(async () => { fireEvent.click(earlier()) })
+    expect(screen.getByRole('alert').textContent).toBe('Fixture failure')
+    expect(await screen.findByRole('img', { name: /SAMPLE candlestick chart/ })).toBeTruthy()
+    expect(later().disabled).toBe(true)
+    // A manually entered short range near the oldest edge can browse the
+    // remaining two slots without requesting anything before the file.
+    fireEvent.change(screen.getByLabelText('Start (inclusive, with offset)'), { target: { value: stamp(2) } })
+    fireEvent.change(screen.getByLabelText('End (exclusive, with offset)'), { target: { value: stamp(5) } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Load chart window' })) })
+    await act(async () => { fireEvent.click(earlier()) })
+    expect(chart.mock.calls[5][0]).toMatchObject({ start: stamp(0), end: stamp(2), limit: 360 })
+    expect(earlier().disabled).toBe(true)
+    expect(later().disabled).toBe(false)
+  })
+
   it('prefills a suggested recent range without presenting measured spacing as a verified interval', async () => {
     const chart = vi.fn()
     vi.stubGlobal('hermesDesktop', {

@@ -79,6 +79,10 @@ it('maps verified wide CSV headers explicitly, never auto-selects timestamp, kee
   fireEvent.click(screen.getByRole('button',{name:'Load chart window'}))
   await screen.findByRole('img',{name:/NQ candlestick chart/})
   expect(screen.queryByRole('region',{name:'Vendor normalization preview'})).toBeNull()
+  // The receipt is only two output bars inside the explicitly selected range.
+  // Neither direction may request more of the original wide file.
+  expect((screen.getByRole('button',{name:'Earlier history'}) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button',{name:'Later history'}) as HTMLButtonElement).disabled).toBe(true)
 })
 
 it('offers manual exact-header fallback without auto conversion', async () => {

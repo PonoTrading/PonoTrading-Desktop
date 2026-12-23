@@ -21,6 +21,7 @@ import { PropAccounts } from './prop-accounts'
 import { TRADING_WORKSPACE_ROUTE } from './routes'
 import { MarketStructurePanel } from './market-structure-panel'
 import { SessionStudyPanel } from './session-study-panel'
+import { CrossSeriesPanel } from './cross-series-panel'
 import { TradingSpecialists } from './specialists'
 
 const sections = [
@@ -255,6 +256,7 @@ export default function TradingWorkspace() {
                 </div>
                 <SessionStudyPanel />
                 <MarketStructurePanel />
+                <CrossSeriesPanel />
                 <TradingSpecialists />
               </>
             )}

@@ -44,7 +44,7 @@ const required = {
   'pono-bars': [
     'SKILL.md', 'requirements-parquet.txt', 'example.csv',
     'scripts/bars.py', 'scripts/import_vendor_bars.py', 'scripts/import_workbook_bars.py', 'scripts/import_mapped_csv.py', 'scripts/chart_window.py', 'scripts/chart_index.py', 'scripts/chart_indicators.py',
-    'scripts/session_study.py', 'scripts/market_structure.py', 'examples/session-study/bars.csv', 'examples/session-study/windows.csv'
+    'scripts/session_study.py', 'scripts/market_structure.py', 'scripts/compare_series.py', 'examples/session-study/bars.csv', 'examples/session-study/windows.csv'
   ],
   'pono-ledger': [
     'SKILL.md', 'examples/journal.csv', 'examples/expenses.csv', 'scripts/ledger.py', 'scripts/ledger_store.py',
@@ -116,6 +116,14 @@ test('lookups succeed from a resources-only staging directory', () => {
       '--symbol', 'DEMO', '--seconds', '60', '--projection', '0.5'))
     assert.equal(structure.summary.references.current_week_opening.eligible_sessions, 1)
     assert.equal(structure.sessions[3].references.current_week_opening.levels.midpoint, 108)
+    const l = path.join(resourceRoot,'compare-left.csv'), r = path.join(resourceRoot,'compare-right.csv')
+    const pair = 'timestamp,open,high,low,close\n2026-01-01T00:00:00Z,100,101,99,100\n2026-01-01T00:01:00Z,101,102,100,101\n'
+    writeFileSync(l,pair); writeFileSync(r,pair)
+    const compared = JSON.parse(run('pono-bars/scripts/compare_series.py',l,r,
+      '--left-symbol','ES','--right-symbol','NQ','--left-series','synthetic ES','--right-series','synthetic NQ','--seconds','60'))
+    assert.equal(compared.alignment.matched,2)
+    assert.equal(compared.returns.sample_size,1)
+    assert.equal(compared.returns.pearson,null)
     run('pono-bars/scripts/chart_indicators.py', '--help')
     run('pono-bars/scripts/import_workbook_bars.py', '--help')
     const book = path.join(resourceRoot, 'synthetic.xlsx')

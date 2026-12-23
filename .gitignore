@@ -12,6 +12,7 @@
 !/CODE_OF_CONDUCT.md
 !/prepare.py
 !/pono_privacy.py
+!/pono_presentation.py
 !/analytics/**
 !/tests/**
 !/examples/**
