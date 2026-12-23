@@ -15,14 +15,15 @@ const show = () => render(<MemoryRouter><ConnectorSetupPanel /></MemoryRouter>)
 describe('ConnectorSetupPanel', () => {
   it('lists provider options and links to native MCP settings', () => {
     show()
-    expect(screen.getByText('TradingView · Hosted MCP')).toBeTruthy()
+    expect(screen.getByText('TradingView · Provider access guide')).toBeTruthy()
     expect(screen.getByText('tastytrade · Local MCP')).toBeTruthy()
     expect(screen.getByText('CQG · Vendor API')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Open Hermes MCP settings' }).getAttribute('href')).toBe('/settings?tab=mcp')
   })
 
   it('generates fixed native draft routes without carrying caller URL or secrets', () => {
-    expect(connectorSetupRoute('tradingview')).toBe('/capabilities?tab=connectors&ponoSetup=tradingview')
+    expect(connectorSetupRoute('tradingview')).toBeNull()
+    expect(connectorSetupDraft('tradingview')).toBeUndefined()
     expect(connectorSetupRoute('webull')).toBe('/capabilities?tab=connectors&ponoSetup=webull')
     expect(connectorSetupDraft('webull')).toEqual({
       name: 'pono-webull', url: 'https://api.webull.com/mcp', transport: 'http', auth: 'oauth'
@@ -35,6 +36,10 @@ describe('ConnectorSetupPanel', () => {
     expect(connectorSetupRoute('ibkr')).toBe('/capabilities?tab=connectors&ponoSetup=ibkr')
     expect(connectorSetupDraft('ibkr')).toEqual({
       name: 'pono-ibkr', url: 'https://api.ibkr.com/v1/api/mcp-public', transport: 'http'
+    })
+    expect(connectorSetupRoute('robinhood')).toBe('/capabilities?tab=connectors&ponoSetup=robinhood')
+    expect(connectorSetupDraft('robinhood')).toEqual({
+      name: 'pono-robinhood', url: 'https://agent.robinhood.com/mcp/trading', transport: 'http', auth: 'oauth'
     })
     expect(connectorSetupRoute('__proto__')).toBeNull()
   })

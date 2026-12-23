@@ -49,6 +49,26 @@ test('prop IPC shares verified account and profile scope, stale generations fail
     assert.equal(local.ok, true)
     assert.equal((await invoke('list')).result.templates.length, 1)
     assert.equal((await invoke('examples')).result.examples.length, 14)
+    const opened = '2026-12-22T14:00:00Z'
+    const prop = await invoke('create-account', { id: local.result.template_id, version: 1,
+      record: { label: 'Synthetic', opened_at: opened, status: 'active' } })
+    assert.equal(prop.ok, true, JSON.stringify(prop))
+    const cash = await invoke('add-event', { id: prop.result.id,
+      record: { type: 'fee', timestamp: opened, amount: '12.24' } })
+    assert.equal(cash.ok, true, JSON.stringify(cash))
+    const entry = await handlers.get('hermes:pono-store:create')!(owner, {
+      scopeGeneration: scope(), kind: 'expenses',
+      record: { date: '2026-12-22', description: 'Synthetic fee', category: 'Prop', currency: 'USD', amount: '12.24' }
+    })
+    assert.equal(entry.ok, true, JSON.stringify(entry))
+    const status = await invoke('cash-status', { id: cash.result.id, offset: 0 })
+    assert.equal(status.result.candidates[0].id, entry.result.record.id)
+    const args = { id: cash.result.id, 'entry-id': entry.result.record.id, revision: 1 }
+    assert.equal((await invoke('link-cash', { ...args, 'entry-id': work })).error.code, 'invalid-options')
+    assert.equal((await invoke('link-cash', args)).result.linked, true)
+    assert.equal((await invoke('link-cash', args)).result.already_linked, true)
+    assert.equal((await invoke('cash-status', { id: cash.result.id, offset: 0 })).result.state, 'linked')
+
     identity = { key: 'verified-member', generation: 2, signedIn: true }
     invalidate('account')
     assert.equal((await invoke('list')).result.templates.length, 1)
@@ -63,5 +83,6 @@ test('prop IPC shares verified account and profile scope, stale generations fail
     profile = { profile: 'another', profileGeneration: 1 }
     invalidate('profile')
     assert.equal((await invoke('list')).result.templates.length, 0)
+    assert.equal((await invoke('cash-status', { id: cash.result.id, offset: 0 })).error.code, 'conflict')
   } finally { await rm(work, { recursive: true, force: true }) }
 })

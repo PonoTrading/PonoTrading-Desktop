@@ -26,7 +26,7 @@ class TestPonoConnectors(unittest.TestCase):
             self.assertEqual(public_url.scheme, "https")
             self.assertIsNone(public_url.username)
             self.assertIn(public_url.query, ("", "language=en_US"))
-            self.assertEqual("endpoint" in row, row["id"] in {"tradingview", "webull", "ibkr", "tradestation-mcp"})
+            self.assertEqual("endpoint" in row, row["id"] in {"webull", "ibkr", "tradestation-mcp", "robinhood"})
 
     def test_select(self):
         result = self.cli("webull")
@@ -34,9 +34,7 @@ class TestPonoConnectors(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)["endpoint"], "https://api.webull.com/mcp")
 
     def test_hermes_setup_prints_without_running(self):
-        result = self.cli("tradingview", "--hermes-setup")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "hermes mcp add pono-tradingview --url https://mcp.tradingview.com/mcp --auth oauth")
+        self.assertNotEqual(self.cli("tradingview", "--hermes-setup").returncode, 0)
         self.assertEqual(self.cli("webull", "--hermes-setup").stdout.strip(),
                          "hermes mcp add pono-webull --url https://api.webull.com/mcp --auth oauth")
         self.assertNotEqual(self.cli("ibkr", "--hermes-setup").returncode, 0)

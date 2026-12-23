@@ -3,16 +3,14 @@ export const connectorSetupData = [
   {
     "id": "tradingview",
     "name": "TradingView",
-    "kind": "official_remote_mcp",
-    "docs": "https://www.tradingview.com/mcp/docs/",
-    "endpoint": "https://mcp.tradingview.com/mcp",
-    "setup": "Use provider browser OAuth on an eligible plan. Personal interactive research only; no automated trading, trade decisions, redistribution, or data feed for Pono.",
+    "kind": "provider_authorization_only",
+    "docs": "https://www.tradingview.com/mcp/docs/#terms-of-use",
+    "setup": "Vendor reference only. TradingView MCP terms limit it to personal use and prohibit company, team or work research and apps other people can use. PonoTrading does not bundle a setup preset. Rights-cleared local file import is separate.",
     "state": "setup_guide_only",
     "wizard": {
-      "kind": "hermes_remote_oauth",
+      "kind": "vendor_reference",
       "requires": [
-        "Eligible TradingView plan",
-        "Provider browser approval"
+        "Read TradingView's terms; no PonoTrading setup or account connection is provided"
       ],
       "connection_requires_user_approval": true
     }
@@ -23,7 +21,7 @@ export const connectorSetupData = [
     "kind": "official_remote_mcp",
     "docs": "https://developer.webull.com/apis/docs/AI-friendly-Resources/mcp/",
     "endpoint": "https://api.webull.com/mcp",
-    "setup": "Start with Non-Trading for research and confirm market-data permissions. Any additional broker-authorized capabilities are configured separately using native user-controlled permissions. The old official local Apache-2.0 repository is archived; prefer Cloud MCP.",
+    "setup": "Choose Webull's Non-Trading authorization for research: it does not execute orders but can include watchlist edits. Verify market-data permissions. Any additional authorized capabilities are separately configured. The old official local Apache-2.0 repo is archived.",
     "state": "setup_guide_only",
     "wizard": {
       "kind": "hermes_remote_oauth",
@@ -40,7 +38,7 @@ export const connectorSetupData = [
     "kind": "official_remote_mcp",
     "docs": "https://www.interactivebrokers.com/en/trading/ai-integrations.php",
     "endpoint": "https://api.ibkr.com/v1/api/mcp-public",
-    "setup": "Authorize in the provider flow. Start with the account and market reads you need for research. Review any broader permissions before authorizing; an export is available if you prefer not to grant them.",
+    "setup": "IBKR advertises account reads, trade preparation, and optional autonomous execution for eligible users in supported clients. Hermes authentication, compatibility and available tools are unverified; review provider permissions before authorizing.",
     "state": "setup_guide_only",
     "wizard": {
       "kind": "remote_custom_connector",
@@ -206,7 +204,7 @@ export const connectorSetupData = [
     "kind": "official_remote_mcp",
     "docs": "https://www.tradestation.com/insights/2026/07/16/mcp-chatgpt/",
     "endpoint": "https://mcp.tradestation.com/v2/mcp",
-    "setup": "Official TradeStation-hosted MCP. Confirm separate supported MCP access through TradeStation HUB. Hermes OAuth compatibility is unverified. No account is connected from this panel.",
+    "setup": "Official TradeStation-hosted MCP can execute authorized orders with explicit TradeStation confirmation. Confirm existing access through TradeStation HUB; Hermes OAuth compatibility is unverified. For positions only use the separate local adapter.",
     "state": "setup_guide_only",
     "wizard": {
       "kind": "remote_custom_connector",
@@ -271,16 +269,18 @@ export const connectorSetupData = [
     "name": "Robinhood",
     "kind": "official_remote_mcp",
     "docs": "https://robinhood.com/us/en/support/articles/agentic-trading-overview/",
-    "setup": "Official Robinhood Trading MCP uses a separate agentic account. No verified Hermes setup or read-only grant in this catalog. Use existing exports for local research.",
+    "setup": "Official Robinhood Trading MCP, published for Streamable HTTP clients including Codex and Claude. It can read details from all Robinhood accounts and trade only in the separate Agentic account. Check eligibility and permissions in Robinhood; Hermes compatibility is unverified.",
     "state": "setup_guide_only",
     "wizard": {
       "kind": "vendor_hosted_mcp",
       "requires": [
-        "Review dedicated account requirements and supported clients in vendor guide",
-        "Do not create or fund an account from this panel"
+        "Existing supported Robinhood setup; a separate Agentic account is required for trading",
+        "Review broad read access to account numbers, holdings, balances and order history",
+        "Provider OAuth requires an agent-registered client; Hermes compatibility and registration are unverified"
       ],
       "connection_requires_user_approval": true
-    }
+    },
+    "endpoint": "https://agent.robinhood.com/mcp/trading"
   },
   {
     "id": "fidelity",
@@ -332,7 +332,7 @@ export const connectorSetupData = [
 ] as const
 
 export function connectorSetupPreset(id: string | null) {
-  if (id !== 'ibkr' && id !== 'tradingview' && id !== 'webull' && id !== 'alpaca' && id !== 'tastytrade' && id !== 'tradier' && id !== 'tradovate' && id !== 'topstepx' && id !== 'tradestation' && id !== 'tradestation-mcp') return null
+  if (id !== 'ibkr' && id !== 'webull' && id !== 'alpaca' && id !== 'tastytrade' && id !== 'tradier' && id !== 'tradovate' && id !== 'topstepx' && id !== 'tradestation' && id !== 'tradestation-mcp' && id !== 'robinhood') return null
   return connectorSetupData.find(provider => provider.id === id) ?? null
 }
 
@@ -344,7 +344,7 @@ export function connectorSetupDraft(id: string | null) {
   const provider = connectorSetupPreset(id)
   if (!provider) return undefined
   if (provider.id === 'ibkr') {
-    return { name: 'pono-ibkr', url: provider.endpoint, transport: 'http' } as const
+    return { name: `pono-${provider.id}`, url: provider.endpoint, transport: 'http' } as const
   }
   if ('endpoint' in provider) {
     return { name: `pono-${provider.id}`, url: provider.endpoint, transport: 'http', auth: 'oauth' } as const

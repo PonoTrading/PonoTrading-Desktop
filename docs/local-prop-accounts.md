@@ -62,3 +62,11 @@ For local automation, use the bundled `prop_accounts.py` alongside
 `ledger_store.py`. Supply the trusted scope and use the command allowlist with
 normalized JSON on standard input. The Electron IPC supplies the trusted scope
 and never accepts a renderer-provided data root, account ID, or script path.
+
+### Match actual cash to an existing ledger entry
+
+Open the account's observation and cash history. Next to a recorded **actual fee** or **actual payout**, choose **Match with Business Ledger**. Select the existing expense or income entry for that same movement and confirm. If there is no entry, record one in Business Ledger separately and then return to match it. The picker can show multiple identical amounts: only you can determine which row is the right one.
+
+The app checks direction, the account's pinned currency, and exact actual amount (not the payout's requested gross). It validates the selected entry revision again on confirmation. Each event and each ledger entry can have only one match. Matching does not create a row, modify either amount, combine the two reports, or transmit anything. Unlinking keeps both records. Deleting either endpoint removes its match but leaves the other endpoint. If the linked ledger amount or currency changes, the link is marked **Not reconciled** until corrected or explicitly unlinked and rematched.
+
+Match metadata (two local IDs and the link timestamp) lives in the same local workspace SQLite database. Separate portable prop JSON and ledger CSV exports do not carry links; after restore into another workspace, rematch intentionally. Ledger totals remain based only on Ledger rows, and prop cash totals remain based only on Prop events. Do not add both totals for the same movements.

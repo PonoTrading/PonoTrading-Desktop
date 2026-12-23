@@ -38,12 +38,12 @@ afterEach(cleanup)
 it('opens a preset URL and OAuth draft without saving unless the user presses Save', () => {
   const addServerEntry = vi.fn().mockResolvedValue(false)
   const controller = { servers: {}, addServerEntry } as unknown as AddServerDialogProps['controller']
-  render(<AddServerDialog controller={controller} initialDraft={connectorSetupDraft('tradingview')} onOpenChange={vi.fn()} open profile="local" />)
-  expect(screen.getByText('https://mcp.tradingview.com/mcp oauth')).toBeTruthy()
+  render(<AddServerDialog controller={controller} initialDraft={connectorSetupDraft('webull')} onOpenChange={vi.fn()} open profile="local" />)
+  expect(screen.getByText('https://api.webull.com/mcp oauth')).toBeTruthy()
   expect(addServerEntry).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-  expect(addServerEntry).toHaveBeenCalledExactlyOnceWith('pono-tradingview', {
-    url: 'https://mcp.tradingview.com/mcp',
+  expect(addServerEntry).toHaveBeenCalledExactlyOnceWith('pono-webull', {
+    url: 'https://api.webull.com/mcp',
     auth: 'oauth'
   })
 })
@@ -88,13 +88,16 @@ it.each([
   })
 })
 
-it('keeps the IBKR endpoint-only draft inert until auth is reviewed and Save is clicked', () => {
+it.each([
+  ['ibkr', 'https://api.ibkr.com/v1/api/mcp-public'],
+  ['robinhood', 'https://agent.robinhood.com/mcp/trading']
+])('keeps the %s hosted draft inert until auth is reviewed and Save is clicked', (id, url) => {
   const addServerEntry = vi.fn().mockResolvedValue(false)
   const controller = { servers: {}, addServerEntry } as unknown as AddServerDialogProps['controller']
-  render(<AddServerDialog controller={controller} initialDraft={connectorSetupDraft('ibkr')} onOpenChange={vi.fn()} open profile="local" />)
+  render(<AddServerDialog controller={controller} initialDraft={connectorSetupDraft(id)} onOpenChange={vi.fn()} open profile="local" />)
   const save = screen.getByRole('button', { name: 'Save' })
-  expect(screen.getByText('https://api.ibkr.com/v1/api/mcp-public none')).toBeTruthy()
-  expect(screen.getByText(/compatibility with Hermes are not verified/)).toBeTruthy()
+  expect(screen.getByText(`${url} ${id === 'robinhood' ? 'oauth' : 'none'}`)).toBeTruthy()
+  expect(screen.getByText(/compatibility.*(?:are not verified|not\s+verified)/)).toBeTruthy()
   if (!(save instanceof HTMLButtonElement)) throw new Error('Expected Save button')
   expect(save.disabled).toBe(true)
   fireEvent.click(save)
@@ -103,5 +106,5 @@ it('keeps the IBKR endpoint-only draft inert until auth is reviewed and Save is 
   expect(save.disabled).toBe(false)
   expect(addServerEntry).not.toHaveBeenCalled()
   fireEvent.click(save)
-  expect(addServerEntry).toHaveBeenCalledExactlyOnceWith('pono-ibkr', { url: 'https://api.ibkr.com/v1/api/mcp-public' })
+  expect(addServerEntry).toHaveBeenCalledExactlyOnceWith(`pono-${id}`, { url, ...(id === 'robinhood' ? { auth: 'oauth' } : {}) })
 })

@@ -6,6 +6,9 @@ type Template = { id: string; archived: boolean }
 type Version = { template_id: string; version: number; body: Body }
 type Account = { id: string; template_id: string; version: number; revision: number; body: Body }
 type Observation = { id: string; account_id: string; body: Body }
+type CashEntry = { id: string; revision: number; date: string; description: string; category: string; amount: string; currency: string }
+type CashStatus = { event_id: string; offset: number; state: 'unlinked' | 'linked' | 'changed'; has_more: boolean;
+  kind: 'income' | 'expense'; amount: string; currency: string; candidates: CashEntry[]; linked: CashEntry | null }
 type Catalog = { templates: Template[]; versions: Version[]; accounts: Account[] }
 type Scope = { available: boolean; mode: 'local' | 'member'; generation: number }
 type Reply = { ok: true; result: Record<string, unknown> } | { ok: false; error: { message: string } }
@@ -126,6 +129,7 @@ export function PropAccounts() {
   const [events,setEvents]=useState<Observation[]>([])
   const [page,setPage]=useState(0)
   const [total,setTotal]=useState(0)
+  const [cash,setCash]=useState<CashStatus|null>(null)
   const [restore,setRestore]=useState<Record<string,unknown>|null>(null)
   const [confirm,setConfirm]=useState<{ label:string; command:string; args:Record<string,unknown> }|null>(null)
 
@@ -136,7 +140,7 @@ export function PropAccounts() {
     const reload=async()=>{
       const generation=++epoch.current
       scopeRef.current=null;setScope(null);setCatalog(empty);setChosen(null);setTemplate(null);setDraft(null)
-      setRisk(null);setEvents([]);setTotal(0);setConfirm(null);setRestore(null);setMessage('');setBusy(true)
+      setRisk(null);setEvents([]);setTotal(0);setCash(null);setConfirm(null);setRestore(null);setMessage('');setBusy(true)
       try {
         const s=await b.ponoStoreScope()
         if(!mounted||epoch.current!==generation)return
@@ -195,7 +199,7 @@ export function PropAccounts() {
   async function showAccount(account:Account,offset=0) {
     const s=scopeRef.current
     if(!b||!s?.available||busy)return
-    setChosen(account);setRisk(null);setEvents([]);setMessage('');setBusy(true)
+    setChosen(account);setCash(null);setConfirm(null);setRisk(null);setEvents([]);setMessage('');setBusy(true)
     const token=epoch.current
     try {
       const r=await b.ponoPropAccounts({command:'risk',id:account.id,scopeGeneration:s.generation})
@@ -207,6 +211,11 @@ export function PropAccounts() {
       else setMessage(e.error.message)
     }catch{if(epoch.current===token)setMessage('Could not open account observations.')}
     finally{if(epoch.current===token)setBusy(false)}
+  }
+
+  function inspectCash(id:string, offset=0) {
+    setCash(null)
+    void perform('cash-status',{id,offset},result=>setCash(result as unknown as CashStatus),false)
   }
 
   if(!b)return <section className="pono-workbench-card"><h3>Prop accounts</h3><p>Open the PonoTrading desktop to manage local templates and accounts.</p></section>
@@ -267,12 +276,39 @@ export function PropAccounts() {
         <EventEditor key={chosen.id} busy={busy} save={record=>void perform('add-event',{id:chosen.id,record})}/>
         <h4>Observation and cash history</h4>
         {events.map(e=><div key={e.id}>{text(e.body.timestamp)} · {text(e.body.type)} · {text(e.body.balance??e.body.amount)}
-          {' '}<button className={action} disabled={busy} onClick={()=>setConfirm({label:'Remove this local observation or cash event?',command:'delete-event',args:{id:e.id}})}>Remove</button>
+          {(e.body.type==='fee'||e.body.type==='payout')&&<> {' '}
+            <button className={action} disabled={busy||!!confirm} onClick={()=>inspectCash(e.id)}>Match with Business Ledger</button></>}
+          {' '}<button className={action} disabled={busy} onClick={()=>setConfirm({label:'Remove this local observation or cash event? A linked ledger record will be kept.',command:'delete-event',args:{id:e.id}})}>Remove</button>
         </div>)}
+        {cash&&<section aria-label="Match recorded cash">
+          <h5>Match recorded cash · {cash.amount} {cash.currency}</h5>
+          <p>Choose the existing {cash.kind} entry that records this same cash movement. No cash will be added or changed.</p>
+          {cash.linked ? <>
+            <p>{cash.state==='changed'?'Not reconciled: linked entry changed':'Matched ledger entry'}:
+              {' '}{cash.linked.date} · {cash.linked.description} · {cash.linked.amount} {cash.linked.currency}</p>
+            <button className={action} disabled={busy||!!confirm} onClick={()=>setConfirm({
+              label:'Remove the link and keep both local records?',command:'unlink-cash',
+              args:{id:cash.event_id,'entry-id':cash.linked?.id}
+            })}>Unlink ledger entry</button>
+          </> : <>
+            {cash.candidates.length===0&&<p>No available matching entries on this page. If this cash movement has not been recorded,
+              add it in Business Ledger first, then return here to match it.</p>}
+            <ul>{cash.candidates.map(row=><li key={row.id}>{row.date} · {row.description} · {row.category} · {row.amount} {row.currency}
+              {' '}<button className={action} disabled={busy||!!confirm} onClick={()=>setConfirm({
+                label:`Link this recorded movement to ${row.description} on ${row.date}? The amounts will not change.`,
+                command:'link-cash',args:{id:cash.event_id,'entry-id':row.id,revision:row.revision}
+              })}>Link this entry</button></li>)}</ul>
+            {cash.offset>0&&<button className={action} disabled={busy||!!confirm}
+              onClick={()=>inspectCash(cash.event_id,Math.max(0,cash.offset-25))}>Previous ledger matches</button>}
+            {cash.has_more&&<button className={action} disabled={busy||!!confirm}
+              onClick={()=>inspectCash(cash.event_id,cash.offset+25)}>More ledger matches</button>}
+          </>}
+          {' '}<button className={action} disabled={busy||!!confirm} onClick={()=>setCash(null)}>Close cash match</button>
+        </section>}
         {page>0&&<button className={action} disabled={busy} onClick={()=>void showAccount(chosen,Math.max(0,page-25))}>Previous</button>}
         {page+25<total&&<button className={action} disabled={busy} onClick={()=>void showAccount(chosen,page+25)}>Next</button>}
       </>}
-      {confirm&&<div role="alert"><p>{confirm.label}</p><button className={action} disabled={busy} onClick={()=>void perform(confirm.command,confirm.args,()=>setConfirm(null))}>Confirm local change</button>
+      {confirm&&<div role="alert"><p>{confirm.label}</p><button className={action} disabled={busy} onClick={()=>void perform(confirm.command,confirm.args,()=>{setCash(null);setConfirm(null)})}>Confirm local change</button>
         {' '}<button className={action} onClick={()=>setConfirm(null)}>Cancel</button></div>}
       <h4>Portable backup</h4>
       <p>Account templates and observations can be exported as a separate JSON file; restoring requires an empty prop account collection or an identical archive. Journal trades and expenses are separate.</p>

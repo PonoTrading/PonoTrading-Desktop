@@ -14,6 +14,10 @@ const commands = {
   risk: { args: ['id'], output: ['account_id', 'currency', 'observations', 'last_observed_equity', 'observed_floor',
     'observed_drawdown_room', 'observed_daily_loss_room', 'observed_daily_limit_touch', 'observed_drawdown_breach',
     'base_profit_target_remaining', 'total_actual_fees', 'total_actual_payouts', 'net_cash', 'coverage', 'eligibility'] },
+  'cash-status': { args: ['id', 'offset'], output: ['event_id', 'kind', 'currency', 'amount',
+    'offset', 'candidates', 'has_more', 'linked', 'state'] },
+  'link-cash': { args: ['id', 'entry-id', 'revision'], output: ['linked', 'already_linked'] },
+  'unlink-cash': { args: ['id', 'entry-id'], output: ['unlinked'] },
   export: { args: [], output: ['format', 'templates', 'versions', 'accounts', 'events'] },
   import: { args: ['record'], output: ['imported', 'identical'] }
 } as const
@@ -37,9 +41,9 @@ export function propCommand(payload: Record<string, unknown>) {
         input = JSON.stringify(value)
         if (!input || Buffer.byteLength(input, 'utf8') > maxBytes) return null
       } catch { return null }
-    } else if (arg === 'id') {
+    } else if (arg === 'id' || arg === 'entry-id') {
       if (typeof value !== 'string' || !uuid.test(value)) return null
-      fields.push('--id=' + value)
+      fields.push('--' + arg + '=' + value)
     } else {
       const min = arg === 'offset' ? 0 : 1
       const max = arg === 'limit' ? 500 : arg === 'offset' ? 0x7fffffff : 1_000_000

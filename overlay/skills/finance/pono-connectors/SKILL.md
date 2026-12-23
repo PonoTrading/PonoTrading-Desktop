@@ -6,7 +6,7 @@ description: Find official connection setup instructions for TradingView, Webull
 # PonoTrading connector setup
 
 Run `python3 <skill-directory>/scripts/catalog.py` for all providers, or pass a
-provider ID such as `tradingview` to see one official setup guide. Show the
+provider ID such as `webull` to see one official setup guide. Show the
 provider name, type, and official docs link. The optional endpoint is a public
 configuration value, not a link to visit or assurance that Hermes supports the
 provider's authentication flow. All entries are setup guides, not connections.
@@ -17,12 +17,17 @@ market data, or use of Pono-hosted data comes with this app. No community
 package is advertised as official. Fee and access details can change; check
 the provider docs before enabling anything.
 
-To print a copyable setup command for an explicit user choice, use the
-`terminal` tool with `python3 <skill-directory>/scripts/catalog.py tradingview --hermes-setup`.
-This combines the [official TradingView OAuth endpoint](https://www.tradingview.com/mcp/docs/)
-with documented [Hermes CLI syntax](https://hermes-agent.nousresearch.com/marketplace/by/vid-io).
-The same command is available for `webull --hermes-setup` using
-[Webull's documented OAuth flow](https://developer.webull.com/apis/docs/AI-friendly-Resources/mcp/).
+TradingView is a vendor reference only. Its
+[MCP terms](https://www.tradingview.com/mcp/docs/#terms-of-use) prohibit shared
+apps and business, team or work research. This app does not supply a preset
+or command for that service. Generic Hermes MCP settings remain unchanged.
+Rights-cleared local file import is separate.
+
+For Webull, `python3 <skill-directory>/scripts/catalog.py webull --hermes-setup`
+prints a template using [Webull's documented OAuth flow](https://developer.webull.com/apis/docs/AI-friendly-Resources/mcp/).
+Non-Trading access does not permit order execution but can include watchlist
+edits. You decide what to authorize. Connector presets are never automatically
+assigned to specialists.
 Before sharing a command, explain that it opens an authorization flow, can expose
 account data, and ask which provider the user intends to set up. For Webull research, start with Non-Trading access. Any additional capabilities
 are separate, explicitly user-configured in native permissions, and subject to
@@ -139,3 +144,14 @@ when you invoke the account-positions tool.
 one approved account, and SIM by default. Configure opens a local stdio draft;
 nothing launches before Save and the adapter does not contact TradeStation
 until the positions tool is invoked.
+
+## Robinhood: official hosted Trading MCP
+
+[Robinhood's instructions](https://robinhood.com/us/en/support/articles/agentic-trading-overview/)
+list `https://agent.robinhood.com/mcp/trading` for Streamable HTTP, including
+Codex and Claude. [Robinhood engineering documents OAuth and agent client registration](https://robinhood.com/us/en/careers/tech-blog/the-day-we-let-agents-trade/).
+Configure prefills the HTTPS URL and OAuth; Hermes compatibility and client
+registration are unverified. Review permissions before explicit Save. Robinhood
+describes broad read access across accounts, including numbers, positions,
+balances and transactions. Once authorized, the connector can place, modify, or cancel orders
+in the dedicated Agentic account without per-trade confirmation. This setup never creates or funds that account or sends an order.

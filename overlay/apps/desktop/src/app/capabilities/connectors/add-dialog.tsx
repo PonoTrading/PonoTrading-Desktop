@@ -31,6 +31,8 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
   const [authReviewed, setAuthReviewed] = useState(false)
   const tradeStationHostedDraft = initialDraft?.name === 'pono-tradestation-mcp'
   const ibkrDraft = initialDraft?.name === 'pono-ibkr'
+  const robinhoodDraft = initialDraft?.name === 'pono-robinhood'
+  const reviewAuth = ibkrDraft || robinhoodDraft
 
   const name = draft.name.trim()
   const nameTaken = name !== '' && name in controller.servers
@@ -41,7 +43,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
     !tastytradeLocalEntryReady(draft.args[0]?.value ?? '')
   const missingAdapter = adapterScript !== undefined &&
     (draft.transport !== 'stdio' || !ponoLocalAdapterReady(draft.command, draft.args.map(row => row.value), adapterScript))
-  const canSave = (!ibkrDraft || authReviewed) && !missingAdapter && !saving && !nameTaken && !missingLocalEntry && isDraftComplete(draft) && !controller.profilePending
+  const canSave = (!reviewAuth || authReviewed) && !missingAdapter && !saving && !nameTaken && !missingLocalEntry && isDraftComplete(draft) && !controller.profilePending
 
   const discardRawDraft = () => {
     if (controller.dirty) {
@@ -123,8 +125,9 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
             {tradeStationHostedDraft && (
               <p>
                 TradeStation publishes this hosted OAuth endpoint. Confirm your existing MCP access in TradeStation HUB.
-                Hermes compatibility is unverified. Saving may start the normal connection probe; review all provider
-                permissions before authorizing.
+                Hermes compatibility is unverified. TradeStation says eligible hosted orders require explicit confirmation.
+                For local positions only, choose the separate TradeStation API / Positions option. Saving may start
+                the normal connection probe; review provider permissions before authorizing.
               </p>
             )}
             {ibkrDraft && (
@@ -133,14 +136,22 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
                 are not verified. Use the authentication option IBKR documents for your setup. Do not save if unsure.
               </p>
             )}
+            {robinhoodDraft && (
+              <p>
+                Robinhood documents OAuth with an agent-registered client. Hermes compatibility and client registration
+                are not verified. This MCP can read private details across all your Robinhood accounts and can place,
+                modify, or cancel orders in your dedicated Agentic account without per-trade confirmation once authorized.
+                Review permissions before approving access. Leave it unconfigured if unsure.
+              </p>
+            )}
             <AddServerForm draft={draft} nameTaken={nameTaken} onChange={next => {
-              if (ibkrDraft) setAuthReviewed(false)
+              if (reviewAuth) setAuthReviewed(false)
               setDraft(next)
             }} />
-            {ibkrDraft && (
+            {reviewAuth && (
               <label>
                 <input type="checkbox" checked={authReviewed} onChange={event => setAuthReviewed(event.target.checked)} />
-                I checked IBKR's instructions and selected the appropriate authentication.
+                I checked {robinhoodDraft ? 'Robinhood' : 'IBKR'} authentication instructions and selected the appropriate option.
               </label>
             )}
           </div>
@@ -153,7 +164,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
             </Button>
           ) : (
             <>
-              {!ibkrDraft && (
+              {!reviewAuth && (
                 <Button onClick={openRaw} size="sm" variant="outline">
                   {copy.editJson}
                 </Button>

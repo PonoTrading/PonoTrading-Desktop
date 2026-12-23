@@ -12,7 +12,7 @@ from datetime import date
 from decimal import Decimal, localcontext
 from pathlib import Path
 
-from ledger_store import (decimal_string, money, scoped_db, stable, string,
+from ledger_store import (decimal_string, money, normalize, scoped_db, stable, string,
                           time_now, timestamp, transaction, uuid_arg, reject_json_keys)
 
 FORMAT = 'pono-prop-accounts-v1'
@@ -34,6 +34,10 @@ SCHEMA = (
     '''CREATE TABLE IF NOT EXISTS prop_events (
         id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES prop_accounts(id),
         occurrence TEXT NOT NULL, body TEXT NOT NULL)''',
+    '''CREATE TABLE IF NOT EXISTS prop_cash_links (
+        event_id TEXT PRIMARY KEY NOT NULL REFERENCES prop_events(id) ON DELETE CASCADE,
+        entry_id TEXT UNIQUE NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+        linked_at TEXT NOT NULL)''',
     'CREATE INDEX IF NOT EXISTS prop_event_order ON prop_events(account_id,occurrence,id)',
 )
 
@@ -382,6 +386,81 @@ def paged_events(db,id_,limit,offset):
                 db.execute('SELECT * FROM prop_events WHERE account_id=? ORDER BY occurrence DESC,id DESC LIMIT ? OFFSET ?',(id_,limit,offset))])
 
 
+CASH_PAGE = 25
+
+
+def cash_event(db, id_):
+    event = db.execute('SELECT * FROM prop_events WHERE id=?', (uuid_arg(id_),)).fetchone()
+    if event is None:
+        raise ValueError('Cash event not found')
+    body = event_body(json.loads(event['body'], object_pairs_hook=reject_json_keys))
+    kind = {'fee': 'expense', 'payout': 'income'}.get(body['type'])
+    if kind is None:
+        raise ValueError('Only actual fees or payouts can be matched to the ledger')
+    old = account(db, event['account_id'])
+    rule = get_version(db, old['template_id'], old['version'])
+    return kind, rule['currency'], body['amount']
+
+
+def cash_entry(row):
+    body = normalize(row['kind'], json.loads(row['body'], object_pairs_hook=reject_json_keys))
+    return dict(id=row['id'], revision=row['revision'], kind=row['kind'], date=body['date'],
+                description=body['description'], category=body['category'],
+                currency=body['currency'], amount=body['amount'])
+
+
+def matches_cash(row, expected):
+    return (row['kind'], row['currency'], row['amount']) == expected
+
+
+def cash_status(db, id_, offset=0):
+    integer(offset, 'offset', minimum=0, maximum=2147483647)
+    kind, currency, amount = expected = cash_event(db, id_)
+    prior = db.execute("""SELECT entries.*, prop_cash_links.linked_at
+        FROM prop_cash_links JOIN entries ON entries.id=prop_cash_links.entry_id
+        WHERE event_id=?""", (id_,)).fetchone()
+    result = dict(event_id=id_, kind=kind, currency=currency, amount=amount, offset=offset,
+                  candidates=[], has_more=False, linked=None, state='unlinked')
+    if prior:
+        linked = cash_entry(prior)
+        return dict(result, linked=dict(linked, linked_at=prior['linked_at']),
+                    state='linked' if matches_cash(linked, expected) else 'changed')
+    rows = db.execute("""SELECT entries.* FROM entries
+        WHERE kind=? AND json_extract(body, '$.currency')=? AND json_extract(body, '$.amount')=?
+          AND NOT EXISTS (SELECT 1 FROM prop_cash_links WHERE entry_id=entries.id)
+        ORDER BY occurrence DESC,id DESC LIMIT ? OFFSET ?""", (kind, currency, amount, CASH_PAGE + 1, offset)).fetchall()
+    return dict(result, candidates=[cash_entry(row) for row in rows[:CASH_PAGE]], has_more=len(rows) > CASH_PAGE)
+
+
+def link_cash(db, id_, entry_id, revision):
+    expected = cash_event(db, id_)
+    row = db.execute('SELECT * FROM entries WHERE id=?', (uuid_arg(entry_id),)).fetchone()
+    if row is None or row['kind'] not in ('expense', 'income'):
+        raise ValueError('Business ledger entry not found')
+    target = cash_entry(row)
+    if target['revision'] != integer(revision, 'revision'):
+        raise ValueError('Business ledger entry changed; review it again')
+    if not matches_cash(target, expected):
+        raise ValueError('Business ledger entry does not match cash direction, currency and amount')
+    prior = db.execute('SELECT entry_id FROM prop_cash_links WHERE event_id=?', (id_,)).fetchone()
+    if prior and prior['entry_id'] == entry_id:
+        return dict(linked=True, already_linked=True)
+    if prior or db.execute('SELECT 1 FROM prop_cash_links WHERE entry_id=?', (entry_id,)).fetchone():
+        raise ValueError('Cash link conflicts with an existing match; unlink it explicitly first')
+    db.execute('INSERT INTO prop_cash_links VALUES (?,?,?)', (id_, entry_id, time_now()))
+    return dict(linked=True, already_linked=False)
+
+
+def unlink_cash(db, id_, entry_id):
+    cash_event(db, id_)
+    prior = db.execute('SELECT entry_id FROM prop_cash_links WHERE event_id=?', (id_,)).fetchone()
+    if prior and prior['entry_id'] != uuid_arg(entry_id):
+        raise ValueError('Cash link changed; review it again')
+    if prior:
+        db.execute('DELETE FROM prop_cash_links WHERE event_id=?', (id_,))
+    return dict(unlinked=bool(prior))
+
+
 def archive(db):
     out=catalog(db)
     out['events']=[dict(id=r['id'],account_id=r['account_id'],body=json.loads(r['body']))
@@ -426,8 +505,8 @@ def import_archive(db,raw):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--data-root',type=Path,required=True); p.add_argument('--account-id',required=True); p.add_argument('--workspace-id',required=True)
-    p.add_argument('command',choices=('examples','list','create-template','revise-template','archive-template','create-account','update-account','delete-account','add-event','delete-event','events','risk','export','import'))
-    p.add_argument('--id'); p.add_argument('--version',type=int); p.add_argument('--revision',type=int); p.add_argument('--limit',type=int,default=100); p.add_argument('--offset',type=int,default=0)
+    p.add_argument('command',choices=('examples','list','create-template','revise-template','archive-template','create-account','update-account','delete-account','add-event','delete-event','events','risk','cash-status','link-cash','unlink-cash','export','import'))
+    p.add_argument('--entry-id'); p.add_argument('--id'); p.add_argument('--version',type=int); p.add_argument('--revision',type=int); p.add_argument('--limit',type=int,default=100); p.add_argument('--offset',type=int,default=0)
     args=p.parse_args()
     db=None
     try:
@@ -439,7 +518,7 @@ def main():
             if len(data)>MAX_INPUT: raise ValueError('Input exceeds 8 MiB')
             raw=json.loads(data,object_pairs_hook=reject_json_keys)
         db=scoped_db(args.data_root,args.account_id,args.workspace_id); initialize(db)
-        with transaction(db,write=args.command not in ('list','events','risk','export')):
+        with transaction(db,write=args.command not in ('list','events','risk','cash-status','export')):
             if args.command=='list': out=catalog(db)
             elif args.command=='export': out=archive(db)
             elif args.command=='events': out=paged_events(db,args.id,args.limit,args.offset)
@@ -458,6 +537,9 @@ def main():
                 if not deleted: raise ValueError('Event not found')
                 out=dict(deleted=True)
             elif args.command=='risk': out=risk(db,args.id)
+            elif args.command=='cash-status': out=cash_status(db,args.id,args.offset)
+            elif args.command=='link-cash': out=link_cash(db,args.id,args.entry_id,args.revision)
+            elif args.command=='unlink-cash': out=unlink_cash(db,args.id,args.entry_id)
             else: out=import_archive(db,raw)
         print(stable(out))
     except (ValueError,TypeError,KeyError,IndexError) as err:
