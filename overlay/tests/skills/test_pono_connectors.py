@@ -26,7 +26,15 @@ class TestPonoConnectors(unittest.TestCase):
             self.assertEqual(public_url.scheme, "https")
             self.assertIsNone(public_url.username)
             self.assertIn(public_url.query, ("", "language=en_US"))
-            self.assertEqual("endpoint" in row, row["id"] in {"webull", "ibkr", "tradestation-mcp", "robinhood", "coinbase-mcp"})
+            self.assertEqual("endpoint" in row, row["id"] in {"tradingview", "webull", "ibkr", "tradestation-mcp", "robinhood", "coinbase-mcp"})
+
+    def test_tradingview_discovery_is_an_offline_guide(self):
+        item = json.loads(self.cli("tradingview", "--wizard").stdout)
+        self.assertEqual(item["endpoint"], "https://mcp.tradingview.com/mcp")
+        self.assertEqual(item["wizard"]["kind"], "remote_custom_connector")
+        self.assertTrue(item["wizard"]["connection_requires_user_approval"])
+        self.assertNotIn("example", item["wizard"])
+        self.assertNotEqual(self.cli("tradingview", "--hermes-setup").returncode, 0)
 
     def test_select(self):
         result = self.cli("webull")

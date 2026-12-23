@@ -48,6 +48,30 @@ it('opens a preset URL and OAuth draft without saving unless the user presses Sa
   })
 })
 
+it('keeps TradingView discovery inert and uses only the ordinary Save for its own OAuth draft', () => {
+  const addServerEntry = vi.fn().mockResolvedValue(false)
+  const controller = { servers: {}, addServerEntry } as unknown as AddServerDialogProps['controller']
+  const dialog = (initialDraft?: Partial<AddServerDraft>) => <AddServerDialog controller={controller} initialDraft={initialDraft} onOpenChange={vi.fn()} open profile="local" />
+  // Ordinary Add server starts blank. The optional entry is not a configured default.
+  const blank = render(dialog())
+  expect(screen.queryByText('https://mcp.tradingview.com/mcp oauth')).toBeNull()
+  expect(addServerEntry).not.toHaveBeenCalled()
+  blank.unmount()
+  // Opening then abandoning the draft changes nothing.
+  const discoveryDraft = connectorSetupDraft('tradingview')
+  const first = render(dialog(discoveryDraft))
+  expect(screen.getByText('https://mcp.tradingview.com/mcp oauth')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'TradingView MCP terms' }).getAttribute('href')).toBe('https://www.tradingview.com/mcp/docs/#terms-of-use')
+  expect(addServerEntry).not.toHaveBeenCalled()
+  first.unmount()
+  render(dialog(discoveryDraft))
+  expect(addServerEntry).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(addServerEntry).toHaveBeenCalledExactlyOnceWith('pono-tradingview', {
+    url: 'https://mcp.tradingview.com/mcp', auth: 'oauth'
+  })
+})
+
 it('cannot save tastytrade until the user supplies the local build path', () => {
   const addServerEntry = vi.fn().mockResolvedValue(false)
   const controller = { servers: {}, addServerEntry } as unknown as AddServerDialogProps['controller']

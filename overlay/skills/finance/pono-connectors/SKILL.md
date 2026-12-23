@@ -17,11 +17,16 @@ market data, or use of Pono-hosted data comes with this app. No community
 package is advertised as official. Fee and access details can change; check
 the provider docs before enabling anything.
 
-TradingView is a vendor reference only. Its
-[MCP terms](https://www.tradingview.com/mcp/docs/#terms-of-use) prohibit shared
-apps and business, team or work research. This app does not supply a preset
-or command for that service. Generic Hermes MCP settings remain unchanged.
-Rights-cleared local file import is separate.
+TradingView is an optional personal connector discovery entry. Selecting Configure
+opens the ordinary Hermes Add server form with the [official Streamable HTTP
+endpoint and OAuth](https://www.tradingview.com/mcp/docs/), without writing
+configuration or authorizing an account until you choose the normal Save and
+provider authorization steps. This is not a verified Pono sign-in or endorsement.
+Its [MCP terms](https://www.tradingview.com/mcp/docs/#terms-of-use) limit use to
+individual personal queries, not shared access, business, team or work research,
+bulk data collection, redistribution, or automated trading. No Pono-hosted data
+feed or shared connection is included. Generic Hermes MCP settings remain unchanged;
+rights-cleared local file import is separate.
 
 For Webull, `python3 <skill-directory>/scripts/catalog.py webull --hermes-setup`
 prints a template using [Webull's documented OAuth flow](https://developer.webull.com/apis/docs/AI-friendly-Resources/mcp/).

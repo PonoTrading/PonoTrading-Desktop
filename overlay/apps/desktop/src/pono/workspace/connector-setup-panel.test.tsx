@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { connectorSetupDraft, connectorSetupRoute, krakenMarketDraftReady, tastytradeLocalEntryReady } from './connector-setup-data'
@@ -15,15 +15,19 @@ const show = () => render(<MemoryRouter><ConnectorSetupPanel /></MemoryRouter>)
 describe('ConnectorSetupPanel', () => {
   it('lists provider options and links to native MCP settings', () => {
     show()
-    expect(screen.getByText('TradingView · Provider access guide')).toBeTruthy()
+    expect(screen.getByText('TradingView · Hosted MCP')).toBeTruthy()
     expect(screen.getByText('tastytrade · Local MCP')).toBeTruthy()
     expect(screen.getByText('CQG · Vendor API')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Open Hermes MCP settings' }).getAttribute('href')).toBe('/settings?tab=mcp')
   })
 
   it('generates fixed native draft routes without carrying caller URL or secrets', () => {
-    expect(connectorSetupRoute('tradingview')).toBeNull()
-    expect(connectorSetupDraft('tradingview')).toBeUndefined()
+    expect(connectorSetupDraft(null)).toBeUndefined()
+    expect(connectorSetupRoute('tradingview')).toBe('/capabilities?tab=connectors&ponoSetup=tradingview')
+    expect(connectorSetupDraft('tradingview')).toEqual({
+      name: 'pono-tradingview', url: 'https://mcp.tradingview.com/mcp', transport: 'http', auth: 'oauth'
+    })
+    expect(connectorSetupDraft('tradingview&url=https://arbitrary.example')).toBeUndefined()
     expect(connectorSetupRoute('webull')).toBe('/capabilities?tab=connectors&ponoSetup=webull')
     expect(connectorSetupDraft('webull')).toEqual({
       name: 'pono-webull', url: 'https://api.webull.com/mcp', transport: 'http', auth: 'oauth'
@@ -51,6 +55,20 @@ describe('ConnectorSetupPanel', () => {
     expect(krakenMarketDraftReady('kraken-mcp', ['-s', 'market'])).toBe(false)
     expect(krakenMarketDraftReady('/opt/bin/kraken-mcp', ['-s', 'market,trade'])).toBe(false)
     expect(connectorSetupRoute('__proto__')).toBeNull()
+  })
+
+  it('offers TradingView discovery without opening setup until the user selects it', () => {
+    function Location() {
+      const location = useLocation()
+      return <output>{location.pathname}{location.search}</output>
+    }
+    render(<MemoryRouter initialEntries={['/workspace']}><ConnectorSetupPanel /><Location /></MemoryRouter>)
+    expect(screen.getByText('/workspace')).toBeTruthy()
+    const details = screen.getByText('TradingView · Hosted MCP').closest('details')
+    if (details) details.open = true
+    expect(details?.textContent).toContain('Not connected from this panel.')
+    fireEvent.click(screen.getByRole('link', { name: 'Configure TradingView in Hermes' }))
+    expect(screen.getByText('/capabilities?tab=connectors&ponoSetup=tradingview')).toBeTruthy()
   })
 
   it('prepares local MCPs with paper or sandbox defaults and no credential values', () => {

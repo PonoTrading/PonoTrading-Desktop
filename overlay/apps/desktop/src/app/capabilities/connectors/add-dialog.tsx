@@ -29,6 +29,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
   const [raw, setRaw] = useState(false)
   const [saving, setSaving] = useState(false)
   const [authReviewed, setAuthReviewed] = useState(false)
+  const tradingViewDraft = initialDraft?.name === 'pono-tradingview'
   const tradeStationHostedDraft = initialDraft?.name === 'pono-tradestation-mcp'
   const ibkrDraft = initialDraft?.name === 'pono-ibkr'
   const robinhoodDraft = initialDraft?.name === 'pono-robinhood'
@@ -124,6 +125,16 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
                   ' TopstepX requires separate paid API access. Start on your personal device; Topstep allows private-server read-only analytics but prohibits sending orders from a remote server. This adapter only reads positions.'}
                 {adapterScript && ` Enter the absolute path to Python in your own MCP SDK environment, then the absolute path to ${adapterScript} as the sole argument. Create the Python environment and install the optional SDK separately before saving.`}
                 {' Use environment-variable passthrough for any provider credentials, not pasted secret values.'}
+              </p>
+            )}
+            {tradingViewDraft && (
+              <p role="note">
+                This is a normal Streamable HTTP MCP draft with OAuth, not a preconfigured account. Nothing is
+                saved until you choose Save, which may start the ordinary connection probe. Sign into your own
+                TradingView account and review its tool permissions before authorizing. TradingView limits MCP to
+                personal individual queries, not shared, business or team access, bulk downloads, data redistribution
+                or automated trading. Pono compatibility is unverified. Read the{' '}
+                <a href="https://www.tradingview.com/mcp/docs/#terms-of-use" target="_blank" rel="noopener noreferrer">TradingView MCP terms</a>.
               </p>
             )}
             {tradeStationHostedDraft && (

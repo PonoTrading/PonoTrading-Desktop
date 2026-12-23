@@ -3,14 +3,16 @@ export const connectorSetupData = [
   {
     "id": "tradingview",
     "name": "TradingView",
-    "kind": "provider_authorization_only",
+    "kind": "official_remote_mcp",
     "docs": "https://www.tradingview.com/mcp/docs/#terms-of-use",
-    "setup": "Vendor reference only. TradingView MCP terms limit it to personal use and prohibit company, team or work research and apps other people can use. PonoTrading does not bundle a setup preset. Rights-cleared local file import is separate.",
+    "endpoint": "https://mcp.tradingview.com/mcp",
+    "setup": "Optional personal MCP connection. Choose Configure to open the ordinary Hermes Add server form with the public URL and OAuth. Nothing is configured until you Save. TradingView limits MCP to individual personal use, not shared access, business or work research, bulk data collection, redistribution, or automated trading. Pono compatibility and permission for shared or commercial integrations are unverified.",
     "state": "setup_guide_only",
     "wizard": {
-      "kind": "vendor_reference",
+      "kind": "remote_custom_connector",
       "requires": [
-        "Read TradingView's terms; no PonoTrading setup or account connection is provided"
+        "Your own eligible TradingView account and private individual authorization",
+        "Review TradingView MCP terms and tool permissions; no data entitlement or connection is included"
       ],
       "connection_requires_user_approval": true
     }
@@ -366,7 +368,7 @@ export const connectorSetupData = [
 ] as const
 
 export function connectorSetupPreset(id: string | null) {
-  if (id !== 'ibkr' && id !== 'webull' && id !== 'alpaca' && id !== 'tastytrade' && id !== 'tradier' && id !== 'tradovate' && id !== 'topstepx' && id !== 'tradestation' && id !== 'tradestation-mcp' && id !== 'robinhood' && id !== 'coinbase-mcp' && id !== 'kraken-mcp') return null
+  if (id !== 'tradingview' && id !== 'ibkr' && id !== 'webull' && id !== 'alpaca' && id !== 'tastytrade' && id !== 'tradier' && id !== 'tradovate' && id !== 'topstepx' && id !== 'tradestation' && id !== 'tradestation-mcp' && id !== 'robinhood' && id !== 'coinbase-mcp' && id !== 'kraken-mcp') return null
   return connectorSetupData.find(provider => provider.id === id) ?? null
 }
 
