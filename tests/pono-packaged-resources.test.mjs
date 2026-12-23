@@ -43,7 +43,7 @@ function configuration(variant) {
 const required = {
   'pono-bars': [
     'SKILL.md', 'requirements-parquet.txt', 'example.csv',
-    'scripts/bars.py', 'scripts/import_vendor_bars.py', 'scripts/chart_window.py', 'scripts/chart_index.py',
+    'scripts/bars.py', 'scripts/import_vendor_bars.py', 'scripts/chart_window.py', 'scripts/chart_index.py', 'scripts/chart_indicators.py',
     'scripts/session_study.py', 'examples/session-study/bars.csv', 'examples/session-study/windows.csv'
   ],
   'pono-ledger': [
@@ -109,6 +109,7 @@ test('lookups succeed from a resources-only staging directory', () => {
     const study = JSON.parse(run('pono-bars/scripts/session_study.py', path.join(resourceRoot, example, 'bars.csv'),
       '--schedule', path.join(resourceRoot, example, 'windows.csv'), '--symbol', 'DEMO', '--seconds', '60'))
     assert.equal(study.sessions.length, 4)
+    run('pono-bars/scripts/chart_indicators.py', '--help')
     const scope = ['--data-root', path.join(resourceRoot, 'synthetic-local-state'),
       '--account-id', 'local', '--workspace-id', 'packaging-test']
     const props = JSON.parse(run('pono-ledger/scripts/prop_accounts.py', ...scope, 'examples'))

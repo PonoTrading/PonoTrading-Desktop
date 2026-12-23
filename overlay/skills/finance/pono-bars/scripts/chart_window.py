@@ -147,10 +147,14 @@ def main():
     parser.add_argument('--seconds', required=True, type=int, help='Native fixed bar interval in seconds')
     parser.add_argument('--aggregate-seconds', type=int, help='Fixed display bucket; integer multiple of native seconds')
     parser.add_argument('--limit', type=int, default=1200, help='Maximum page slots, up to 2000')
+    parser.add_argument('--indicators')
     a = parser.parse_args()
     try:
-        print(json.dumps(read_file(a.file, a.symbol, a.source, a.start, a.end, a.seconds,
-                                   a.aggregate_seconds, a.limit), allow_nan=False))
+        result = read_file(a.file, a.symbol, a.source, a.start, a.end, a.seconds, a.aggregate_seconds, a.limit)
+        if a.indicators is not None:
+            from chart_indicators import indicators
+            result['indicators'] = indicators(result, json.loads(a.indicators))
+        print(json.dumps(result, allow_nan=False))
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError, csv.Error) as err:
         parser.error(str(err))
     except (OSError, sqlite3.Error):

@@ -370,6 +370,18 @@
 .pono-chart-down { color: #ec827b; }
 .pono-chart-partial { color: #dcac65; }
 .pono-chart-crosshair { stroke: var(--pw-muted); stroke-dasharray: 4 4; pointer-events: none; }
+.pono-chart-close-line { stroke: var(--pw-accent); stroke-width: 1.5px; stroke-linecap: round; }
+.pono-chart-volume { fill: currentColor; fill-opacity: 0.6; }
+.pono-chart-level { pointer-events: none; }
+.pono-chart-level line { stroke: var(--pw-accent); stroke-dasharray: 6 3; }
+.pono-chart-level text { fill: var(--pw-accent) !important; }
+.pono-chart-level-controls input { width: 7rem; font-variant-numeric: tabular-nums; }
+.pono-chart-level-controls span { color: var(--pw-muted); font-size: 0.82rem; }
+.pono-study-line { stroke: currentColor; stroke-width: 1.5px; stroke-linecap: round; }
+.pono-study-sma { color: #e2b55b; }
+.pono-study-ema { color: #b59df9; }
+.pono-study-rsi { color: #79bce2; }
+.pono-study-atr { color: #e0929f; }
 
 .pono-journal-tabs { margin-bottom: 0.9rem; }
 .pono-journal-tabs [aria-current='page'] { border-color: var(--pw-accent); }

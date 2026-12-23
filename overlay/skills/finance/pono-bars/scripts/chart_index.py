@@ -241,12 +241,16 @@ def main():
     get.add_argument('--end', required=True)
     get.add_argument('--aggregate-seconds', type=int)
     get.add_argument('--limit', type=int, default=1200)
+    get.add_argument('--indicators')
     a = p.parse_args()
     try:
         if a.operation == 'build':
             result = build(a.file, a.index, a.symbol, a.source, a.seconds)
         else:
             result = query(a.file, a.index, a.start, a.end, a.aggregate_seconds, a.limit, a.symbol, a.seconds)
+        if a.operation == 'query' and a.indicators is not None:
+            from chart_indicators import indicators
+            result['indicators'] = indicators(result, json.loads(a.indicators))
         print(json.dumps(result, allow_nan=False))
     except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError, csv.Error) as err:
         p.error(str(err))

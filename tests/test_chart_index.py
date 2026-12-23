@@ -66,6 +66,16 @@ class IndexTests(unittest.TestCase):
         self.assertTrue(nxt['bars'][0]['partial'])
         self.assertIsNone(nxt['bars'][0]['volume'])
 
+    def test_indicators_consume_actual_index_and_reset_after_missing_buckets(self):
+        self.payload(self.call('build', '--symbol', 'DEMO', '--seconds', '60'))
+        indexed = self.payload(self.get())
+        engine = SKILL / 'chart_indicators.py'
+        result = json.loads(subprocess.run([sys.executable, str(engine), '--sma', '2'],
+                           input=json.dumps(indexed), text=True, capture_output=True, check=True).stdout)
+        self.assertEqual([x['value'] for x in result['series']['sma']], [None, 101.5, None])
+        self.assertEqual(indexed['coverage']['duplicates'], 1)
+        self.assertIsNone(indexed['bars'][-1]['volume'])
+
     def test_inspection_infers_only_canonical_symbol_and_never_native_interval(self):
         data = self.payload(self.call('build'))
         self.assertEqual(data['symbol'], 'DEMO')

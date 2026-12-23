@@ -30,7 +30,9 @@ type ChartGrant = FileGrant & {
 type ChartProgress = 'indexing' | 'loading' | 'idle'
 type Selection = { ok: true; selection: { token: string; name: string; format: ChartGrant['format'] } } | Failure
 type Row = Record<string, unknown>
-type Params = { token: string; args: string[]; limit: number; seconds: number; aggregate: number; symbol: string; source: string }
+const indicatorKeys = ['sma', 'ema', 'rsi', 'atr'] as const
+type Periods = Record<(typeof indicatorKeys)[number], number>
+type Params = { token: string; args: string[]; limit: number; seconds: number; aggregate: number; symbol: string; source: string; indicators?: Periods }
 
 function obj(value: unknown): Row | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Row : null
@@ -58,7 +60,16 @@ export function chartOptions(raw: unknown): Params | null {
   const args = ['--symbol=' + symbol, '--source=' + source, '--start=' + start, '--end=' + end,
     '--seconds=' + seconds, '--limit=' + limit]
   if (aggregateSeconds !== undefined) args.push('--aggregate-seconds=' + aggregate)
-  return { token, args, limit, seconds, aggregate, symbol, source }
+  let indicators: Periods | undefined
+  if (params.indicators !== undefined) {
+    const configured = obj(params.indicators)
+    if (!configured || Object.keys(configured).length !== indicatorKeys.length) return null
+    const { sma, ema, rsi, atr } = configured
+    if (!integer(sma, 1, 2000) || !integer(ema, 1, 2000) || !integer(rsi, 1, 2000) || !integer(atr, 1, 2000)) return null
+    indicators = { sma, ema, rsi, atr }
+    args.push('--indicators=' + JSON.stringify(indicators))
+  }
+  return { token, args, limit, seconds, aggregate, symbol, source, ...(indicators ? { indicators } : {}) }
 }
 
 function finite(value: unknown): value is number {
@@ -102,7 +113,36 @@ function chartReport(raw: Row, params: Params): Analysis {
       ...(partial === undefined ? {} : { partial }),
       ...(first_observed === undefined ? {} : { first_observed, last_observed }) })
   }
+  let indicators: Row | undefined
+  if (params.indicators) {
+    const report = obj(raw.indicators)
+    const periods = obj(report?.periods)
+    const series = obj(report?.series)
+    if (!report || !periods || !series ||
+        report.history !== 'window-local' || report.input_start !== start || report.visible_start !== start ||
+        report.preceding_complete !== 0 || report.bucket_seconds !== bucket_seconds ||
+        report.gap_policy !== 'reset-on-missing-incomplete-or-partial' ||
+        report.volume_policy !== 'unused; missing volume stays unknown') return invalid()
+    const cleanSeries: Row = {}
+    for (const key of indicatorKeys) {
+      const rows = series[key]
+      if (periods[key] !== params.indicators[key] || !Array.isArray(rows) || rows.length !== points.length) return invalid()
+      const clean: Row[] = []
+      for (let index = 0; index < rows.length; index++) {
+        const point = obj(rows[index])
+        if (!point || point.timestamp !== points[index].timestamp ||
+            (point.status === 'ready' ? !finite(point.value)
+              : !['warmup', 'incomplete'].includes(String(point.status)) || point.value !== null)) return invalid()
+        clean.push({ timestamp: point.timestamp, value: point.value, status: point.status })
+      }
+      cleanSeries[key] = clean
+    }
+    indicators = { series: cleanSeries, periods: params.indicators, history: report.history,
+      input_start: start, visible_start: start, preceding_complete: 0, bucket_seconds,
+      gap_policy: report.gap_policy, volume_policy: report.volume_policy }
+  }
   return { ok: true, result: {
+    ...(indicators ? { indicators } : {}),
     symbol, source, start, end_exclusive, base_seconds, bucket_seconds, bars: points,
     coverage: { status, observed_count, expected_count, missing_count, ...(duplicates === undefined ? {} : { duplicates }) }, next_start,
     ...(raw.mode === 'indexed' ? { mode: 'indexed' } : {})
@@ -328,7 +368,7 @@ export function registerPonoChartIpc(
         if (!built.ok) return built
         if (!current() || !grant.index) return expired()
         progress(grant.owner, 'loading')
-        const queryArgs = params.args.filter(arg => /^--(?:symbol|seconds|start|end|aggregate-seconds|limit)=/.test(arg))
+        const queryArgs = params.args.filter(arg => /^--(?:symbol|seconds|start|end|aggregate-seconds|limit|indicators)=/.test(arg))
         result = await runLocalJson({
           ...child, script: path.join(scriptRoot, 'chart_index.py'),
           args: ['query', grant.file, '--index=' + grant.index.file, ...queryArgs]

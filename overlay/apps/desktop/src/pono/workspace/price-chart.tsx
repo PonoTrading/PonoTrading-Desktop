@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 
-import { type ChartBar, type ChartWindow, type ChartStyle, type DisplayZone, PriceChartPlot } from './price-chart-plot'
+import { type ChartBar, type ChartWindow, type ChartStyle, type DisplayZone, type IndicatorPeriods, PriceChartPlot } from './price-chart-plot'
 
 type FileGrant = { token: string; name: string; format: 'csv' | 'parquet' }
 type Failure = { ok: false; error: { code: string; message: string } }
@@ -14,6 +14,7 @@ type Request = {
   seconds: number
   aggregateSeconds?: number
   limit: number
+  indicators?: IndicatorPeriods
 }
 type ChartMetadata = {
   state: 'ready'
@@ -72,6 +73,7 @@ const demo: ChartWindow = {
 const action = 'pono-workbench-action'
 const explicitIso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2})$/
 const pageLimit = 360
+const defaultIndicators: IndicatorPeriods = { sma: 10, ema: 20, rsi: 14, atr: 20 }
 const pageTime = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York',
   month: 'short',
@@ -191,7 +193,8 @@ export function PriceChart() {
               start: inspected.start,
               end: inspected.end,
               seconds: inspected.confirmed,
-              limit: pageLimit
+              limit: pageLimit,
+              indicators: defaultIndicators
             },
             []
           )
@@ -282,6 +285,13 @@ export function PriceChart() {
       })
       return
     }
+    const indicators: IndicatorPeriods = {
+      sma: Number(value('sma')), ema: Number(value('ema')), rsi: Number(value('rsi')), atr: Number(value('atr'))
+    }
+    if (Object.values(indicators).some(period => !Number.isSafeInteger(period) || period < 1 || period > pageLimit)) {
+      setError({ code: 'invalid', message: 'Enter indicator periods from 1 to 360 bars.' })
+      return
+    }
     const withSeconds = (stamp: string) => stamp.replace(/(T\d{2}:\d{2})(Z|[+-]\d{2}:\d{2})$/, '$1:00$2')
     void load(
       {
@@ -292,7 +302,8 @@ export function PriceChart() {
         end: withSeconds(end),
         seconds,
         ...(aggregateSeconds !== undefined ? { aggregateSeconds } : {}),
-        limit: pageLimit
+        limit: pageLimit,
+        indicators
       },
       []
     )
@@ -414,7 +425,12 @@ export function PriceChart() {
               End (exclusive, with offset){' '}
               <input name="end" defaultValue={hint?.end ?? ''} required placeholder="2026-12-21T16:00:00-05:00" />
             </label>
+            <label>SMA period <input name="sma" type="number" min={1} max={pageLimit} step={1} required defaultValue={defaultIndicators.sma} /></label>
+            <label>EMA period <input name="ema" type="number" min={1} max={pageLimit} step={1} required defaultValue={defaultIndicators.ema} /></label>
+            <label>RSI period <input name="rsi" type="number" min={1} max={pageLimit} step={1} required defaultValue={defaultIndicators.rsi} /></label>
+            <label>ATR period <input name="atr" type="number" min={1} max={pageLimit} step={1} required defaultValue={defaultIndicators.atr} /></label>
           </div>
+          <p>Indicators are calculated locally over the loaded page; incomplete or absent bars reset the warm-up. EMA uses an SMA seed, not a claim of Pine parity. Choose periods and reload to recalculate.</p>
           <p>
             Use an explicit offset such as −05:00 in Eastern Standard Time or Z for UTC. Chart labels default to New
             York time. Grouping does not fill missing bars.
@@ -452,6 +468,7 @@ export function PriceChart() {
             Page window: {pageTime.format(new Date(snapshot.start))} to{' '}
             {pageTime.format(new Date(snapshot.end_exclusive))} (end excluded).
           </p>
+          {request?.indicators && !snapshot.indicators && <p role="status">Indicator results unavailable in this chart response.</p>}
           {snapshot.bars.length ? (
             <PriceChartPlot
               key={`${snapshot.symbol}:${snapshot.start}:${snapshot.end_exclusive}:${snapshot.bucket_seconds}:${snapshot.source}`}

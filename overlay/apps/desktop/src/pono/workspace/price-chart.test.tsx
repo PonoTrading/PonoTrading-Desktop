@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { PriceChart } from './price-chart'
+import { PriceChartPlot, type ChartWindow } from './price-chart-plot'
 
 const picked = { ok: true, selection: { token: 'opaque', name: 'prices.csv', format: 'csv' } }
 const basePage = {
@@ -51,6 +52,64 @@ describe('Local historical chart', () => {
     expect((screen.getByRole('button', { name: 'Pan left' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('adds synchronized volume, manual price levels, and a close line without bridging synthetic gaps', () => {
+    vi.stubGlobal('hermesDesktop', undefined)
+    render(<PriceChart />)
+    fireEvent.click(screen.getByRole('button', { name: 'View synthetic chart' }))
+    expect(screen.getByTestId('chart-volume').querySelectorAll('rect[data-volume]')).toHaveLength(67)
+    fireEvent.click(screen.getByRole('button', { name: 'Close line' }))
+    const line = screen.getByTestId('close-line').getAttribute('d')!
+    expect(line.match(/M/g)).toHaveLength(2) // missing five bars are not interpolated
+    expect(line.match(/L/g)).toHaveLength(65)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Price level' }), { target: { value: '100' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add level' }))
+    expect(screen.getByRole('img').querySelector('[data-level="100"]')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove level 100' }))
+    expect(screen.getByRole('img').querySelector('[data-level="100"]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Volume pane' }))
+    expect(screen.queryByTestId('chart-volume')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Volume pane' }))
+    expect(screen.getByTestId('chart-volume')).toBeTruthy()
+  })
+
+  it('leaves missing volume blank, renders observed zero and amber partial volume, and breaks close lines at partial bars', () => {
+    const page: ChartWindow = { ...basePage, bars: [0, 1, 2, 3].map((index) => ({
+      timestamp: new Date(Date.parse(basePage.start) + index * 60000).toISOString(),
+      open: 100, high: 101, low: 99, close: 100,
+      volume: [null, 0, 5, 10][index] ?? null,
+      complete: index !== 2, partial: index === 2
+    })) }
+    render(<PriceChartPlot data={page} style="line" setStyle={vi.fn()} zone="America/New_York" setZone={vi.fn()} />)
+    const volume = screen.getByTestId('chart-volume')
+    expect(volume.querySelectorAll('rect[data-volume]')).toHaveLength(3)
+    expect(volume.querySelector('[data-volume="0"]')).toBeTruthy()
+    expect(volume.querySelector('[data-volume="5"]')?.classList.contains('pono-chart-partial')).toBe(true)
+    expect(screen.getByTestId('close-line').getAttribute('d')?.match(/M/g)).toHaveLength(2)
+  })
+
+  it('renders native indicator overlays and distinct RSI/ATR panes, preserves warm-up and breaks gaps', () => {
+    const page: ChartWindow = { ...basePage, bars: [0, 1, 2, 4, 5].map((index) => ({
+      timestamp: new Date(Date.parse(basePage.start) + index * 60000).toISOString(),
+      open: 100, high: 101, low: 99, close: 100, volume: null, complete: true, partial: false
+    })) }
+    const points = page.bars.map((bar, i) => ({ timestamp: bar.timestamp, value: i === 0 ? null : 100, status: i === 0 ? 'warmup' as const : 'ready' as const }))
+    page.indicators = {
+      periods: { sma: 2, ema: 2, rsi: 2, atr: 2 }, history: 'window-local', preceding_complete: 0, bucket_seconds: 60,
+      series: { sma: points, ema: points, rsi: points.map(point => ({ ...point, value: point.value === null ? null : 50 })), atr: points.map(point => ({ ...point, value: point.value === null ? null : 2 })) }
+    }
+    render(<PriceChartPlot data={page} style="candles" setStyle={vi.fn()} zone="America/New_York" setZone={vi.fn()} />)
+    expect(screen.getByText(/Page-only warm-up/)).toBeTruthy()
+    expect(screen.getByTestId('study-sma').getAttribute('d')?.match(/M/g)).toHaveLength(2)
+    expect(screen.queryByTestId('study-rsi-pane')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'RSI 2' }))
+    expect(screen.getByTestId('study-rsi-pane')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'ATR 2' }))
+    expect(screen.getByTestId('study-atr-pane')).toBeTruthy()
+    expect(screen.getByTestId('study-atr').getAttribute('d')?.match(/M/g)).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'SMA 2' }))
+    expect(screen.queryByTestId('study-sma')).toBeNull()
+  })
+
   it('uses the native picker and bounded opaque requests; back and forward use the validated page endpoints', async () => {
     const chart = vi
       .fn()
@@ -81,7 +140,8 @@ describe('Local historical chart', () => {
       start: basePage.start,
       end: '2026-12-21T10:30:00-05:00',
       seconds: 60,
-      limit: 360
+      limit: 360,
+      indicators: { sma: 10, ema: 20, rsi: 14, atr: 20 }
     })
     fireEvent.click(screen.getByRole('button', { name: 'OHLC bars' }))
     fireEvent.click(screen.getByRole('button', { name: 'Later page' }))

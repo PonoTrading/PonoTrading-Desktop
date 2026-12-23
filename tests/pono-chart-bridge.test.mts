@@ -150,6 +150,14 @@ test('real normalized fixture returns two exact historical chart bars', {
   assert.equal(report.result.bars[0].open, 100)
   assert.equal(report.result.bars[1].close, 101)
   assert.equal(report.result.coverage.status, 'complete')
+  assert.equal(report.result.indicators, undefined)
+  const indicators = { sma: 2, ema: 2, rsi: 1, atr: 2 }
+  const checked = await u.call('window', { ...opts, token: picked.selection.token, indicators })
+  assert.equal(checked.ok, true, JSON.stringify(checked))
+  assert.equal(checked.result.indicators.history, 'window-local')
+  assert.deepEqual(checked.result.indicators.series.sma.map((x: { value: unknown }) => x.value), [null, 100.5])
+  assert.equal((await u.call('window', { ...opts, token: picked.selection.token, indicators: { ...indicators, sma: 0 } })).error.code, 'invalid-options')
+
 })
 
 const indexMock = String.raw`
@@ -247,7 +255,8 @@ test('real indexed inspect, recent and adjacent history reuse one normalized imp
     assert.equal(metadata.result.interval_evidence.gcd_seconds, 60)
     const end = new Date(starts + 100_000 * 60_000).toISOString()
     const recent = new Date(starts + 97_600 * 60_000).toISOString()
-    const params = { ...opts, token, symbol: '@NQ', source: '# Local (東京)', limit: 1200, start: recent, end }
+    const params = { ...opts, token, symbol: '@NQ', source: '# Local (東京)', limit: 1200, start: recent, end,
+      indicators: { sma: 2, ema: 2, rsi: 2, atr: 2 } }
     time = performance.now()
     const latest = await u.call('window', params)
     const firstPage = performance.now() - time
@@ -263,6 +272,12 @@ test('real indexed inspect, recent and adjacent history reuse one normalized imp
     assert.equal(second.result.bars.length, 1200)
     assert.equal(second.result.next_start, null)
     assert.equal(u.progress.filter(state => state === 'indexing').length, 1)
+    assert.equal(latest.result.indicators.history, 'window-local')
+    assert.equal(latest.result.indicators.series.sma[0].status, 'warmup')
+    assert.equal(latest.result.indicators.series.sma[1].value, 100)
+    assert.equal(latest.result.indicators.series.rsi[2].value, 50)
+    assert.equal(second.result.indicators.series.sma[0].status, 'warmup')
+    assert.equal(latest.result.indicators.series.sma[1].timestamp, latest.result.bars[1].timestamp)
     const tmp = path.join(work, 'owned-test-temp')
     await mkdir(tmp)
     const originals = ['TMP', 'TEMP', 'TMPDIR'].map(key => [key, process.env[key]] as const)
