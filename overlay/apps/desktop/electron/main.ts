@@ -15701,6 +15701,19 @@ async function selectPonoLocalPath(event: IpcMainInvokeEvent, kind: 'bars' | 'ch
   return result.canceled ? null : result.filePaths[0] || null
 }
 
+async function selectPonoVendorFile(event: IpcMainInvokeEvent, vendor: 'tradingview' | 'ninjatrader-minute') {
+  const senderWindow = BrowserWindow.fromWebContents(event.sender)
+  if (!senderWindow || senderWindow.isDestroyed()) return null
+  const tradingview = vendor === 'tradingview'
+  const result = await dialog.showOpenDialog(senderWindow, {
+    title: tradingview ? 'Choose TradingView chart CSV' : 'Choose NinjaTrader Historical Minute TXT',
+    properties: ['openFile'],
+    filters: tradingview ? [{ name: 'TradingView chart CSV', extensions: ['csv'] }]
+      : [{ name: 'NinjaTrader Historical Minute TXT', extensions: ['txt'] }]
+  })
+  return result.canceled ? null : result.filePaths[0] || null
+}
+
 function ponoAuthorizedRendererUrl() {
   return !ponoOfficialDistribution || getPonoAccountScope()?.signedIn ? ponoLocalRendererUrl() : ''
 }
@@ -15748,6 +15761,7 @@ const invalidatePonoChart = registerPonoChartIpc(ipcMain, {
   isWindowTrusted: event => event.sender === mainWindow?.webContents,
   skillDir: () => ponoSkillDir('pono-bars'),
   pick: event => selectPonoLocalPath(event, 'chart'),
+  pickVendor: selectPonoVendorFile,
   runtime: resolvePonoLocalPython,
   onProgress: (owner, state) => { if (!owner.isDestroyed()) owner.send('hermes:pono-chart:progress', state) }
 })

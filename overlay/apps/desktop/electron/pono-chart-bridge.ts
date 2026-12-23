@@ -1,11 +1,11 @@
-import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { chmod, lstat, mkdtemp, realpath, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
 import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron'
 
 import {
-  fail, mainDocumentAllowed, readSelection, runLocalJson, sameFile,
+  buildBarsOptions, fail, mainDocumentAllowed, readSelection, runLocalJson, sameFile,
   type Analysis, type Failure, type FileGrant, type Runtime
 } from './pono-bars-bridge.ts'
 
@@ -25,7 +25,7 @@ function chartLabel(value: unknown, maxLength: number): value is string {
 type Index = { dir: string; file: string; manifest?: Record<string, unknown> }
 type ChartGrant = FileGrant & {
   format: 'csv' | 'parquet'; cache: Map<string, Record<string, unknown>>
-  owner: WebContents; release: () => void; timer?: ReturnType<typeof setTimeout>; index?: Index; retired?: boolean
+  owner: WebContents; release: () => void; timer?: ReturnType<typeof setTimeout>; index?: Index; retired?: boolean; managedDir?: string; displayName?: string
 }
 type ChartProgress = 'indexing' | 'loading' | 'idle'
 type Selection = { ok: true; selection: { token: string; name: string; format: ChartGrant['format'] } } | Failure
@@ -70,6 +70,28 @@ export function chartOptions(raw: unknown): Params | null {
     args.push('--indicators=' + JSON.stringify(indicators))
   }
   return { token, args, limit, seconds, aggregate, symbol, source, ...(indicators ? { indicators } : {}) }
+}
+
+export function chartVendorOptions(raw: unknown) {
+  const input = obj(raw)
+  if (!input) return null
+  const { vendor, symbol, seconds, timeLabel, timezone, closePolicy, priceType, volumeColumn } = input
+  if (vendor !== 'tradingview' && vendor !== 'ninjatrader-minute') return null
+  const tradingview = vendor === 'tradingview'
+  const allowed = tradingview
+    ? ['vendor', 'symbol', 'seconds', 'timeLabel', 'timezone', 'closePolicy', 'volumeColumn']
+    : ['vendor', 'symbol', 'priceType']
+  if (Object.keys(input).some(key => !allowed.includes(key))) return null
+  if (tradingview && (!integer(seconds, 1, 86_400) || (closePolicy !== 'closed' && closePolicy !== 'drop-last'))) return null
+  if (timezone === 'localtime' || timezone === 'posixrules' ||
+      (typeof timezone === 'string' && /^(right|posix)\//.test(timezone))) return null
+  const checked = buildBarsOptions({ token: '00000000-0000-0000-0000-000000000000',
+    vendor, symbol, ...(tradingview ? {
+      seconds, timeLabel, timezone, volumeColumn, closedPolicy: closePolicy === 'closed' ? 'confirmed-closed' : 'drop-last'
+    } : { priceType }) })
+  if (!checked) return null
+  return { vendor: vendor as 'tradingview' | 'ninjatrader-minute', args: checked.args, seconds: tradingview ? seconds : 60,
+    inputTimeLabel: tradingview ? timeLabel : 'end', timezone, closePolicy, priceType, volumeColumn }
 }
 
 function finite(value: unknown): value is number {
@@ -158,7 +180,7 @@ function childError(stderr: string): Failure {
   return fail('analysis-failed', 'Local charting could not read this window. Check the selected file and times.')
 }
 
-async function unchanged(grant: ChartGrant): Promise<boolean> {
+async function unchanged(grant: FileGrant): Promise<boolean> {
   try {
     const info = await lstat(grant.file, { bigint: true })
     return info.isFile() && sameFile(grant.identity, info) && (await realpath(grant.file)) === grant.file
@@ -173,6 +195,7 @@ export function registerPonoChartIpc(
     expectedUrl: () => string
     isWindowTrusted: (event: IpcMainInvokeEvent) => boolean
     pick: (event: IpcMainInvokeEvent) => Promise<string | null>
+    pickVendor?: (event: IpcMainInvokeEvent, vendor: 'tradingview' | 'ninjatrader-minute') => Promise<string | null>
     skillDir: () => string
     runtime: () => Promise<Runtime | null>
     onProgress?: (owner: WebContents, state: ChartProgress) => void
@@ -183,6 +206,7 @@ export function registerPonoChartIpc(
   const liveGrants = new Set<ChartGrant>()
   let context = 0
   let selecting = false
+  let normalization: { owner: WebContents; controller: AbortController } | undefined
   let active: { owner: WebContents; controller: AbortController; grant: ChartGrant } | undefined
   const permitted = (event: IpcMainInvokeEvent) =>
     options.isWindowTrusted(event) && mainDocumentAllowed(event, options.expectedUrl)
@@ -199,6 +223,22 @@ export function registerPonoChartIpc(
     grant.index = undefined
     if (owned) await rm(owned.dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 }).catch(() => undefined)
   }
+  async function cleanup(grant: ChartGrant) {
+    await clearIndex(grant)
+    if (grant.managedDir) await rm(grant.managedDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 }).catch(() => undefined)
+  }
+  function assignGrant(owner: WebContents, grant: FileGrant & { format: 'csv' | 'parquet' }, managedDir?: string, displayName?: string) {
+    const prior = grants.get(owner)
+    if (prior) dispose(prior)
+    const selected: ChartGrant = {
+      ...grant, cache: new Map(), owner, release: () => dispose(selected), managedDir, displayName
+    }
+    grants.set(owner, selected)
+    liveGrants.add(selected)
+    owner.once('destroyed', selected.release)
+    touch(selected)
+    return selected
+  }
   function dispose(grant: ChartGrant) {
     if (grant.retired) return
     grant.retired = true
@@ -208,7 +248,7 @@ export function registerPonoChartIpc(
     if (grant.timer) clearTimeout(grant.timer)
     grant.cache.clear()
     if (active?.grant === grant) active.controller.abort()
-    else void clearIndex(grant)
+    else void cleanup(grant)
   }
   function touch(grant: ChartGrant) {
     if (grant.retired) return
@@ -228,6 +268,12 @@ export function registerPonoChartIpc(
       if (reload && (!prior || obj(raw)?.token !== prior.token || Date.now() >= prior.expires)) return expired()
       // Reload retains only the exact prior picker-granted file; if it has been
       // replaced by a link or moved, do not follow arbitrary new paths.
+      if (reload && prior?.managedDir) {
+        if (!await unchanged(prior)) return changed()
+        if (context !== epoch || !permitted(event) || grants.get(event.sender) !== prior) return expired()
+        touch(prior)
+        return { ok: true, selection: { token: prior.token, name: prior.displayName ?? 'Normalized history', format: prior.format } }
+      }
       const file = reload ? prior!.file : await options.pick(event)
       if (!file) return fail('cancelled', 'No chart data file selected.')
       const grant = await readSelection(file)
@@ -235,14 +281,7 @@ export function registerPonoChartIpc(
       if (!grant || grant.format === 'txt' || (reload && grant.file !== prior!.file)) {
         return fail('invalid-file', 'Choose a regular normalized CSV or Parquet file no larger than 2 GiB.')
       }
-      if (prior) dispose(prior)
-      const selected: ChartGrant = {
-        ...grant, format: grant.format, cache: new Map(), owner: event.sender, release: () => dispose(selected)
-      }
-      grants.set(event.sender, selected)
-      liveGrants.add(selected)
-      event.sender.once('destroyed', selected.release)
-      touch(selected)
+      const selected = assignGrant(event.sender, { ...grant, format: grant.format })
       return { ok: true, selection: { token: selected.token, name: path.basename(file), format: selected.format } }
     } catch {
       return fail('invalid-file', 'The chart data file could not be opened.')
@@ -292,11 +331,89 @@ export function registerPonoChartIpc(
     return { ok: true, result: manifest }
   }
 
+  ipc.handle('hermes:pono-chart:normalize', async (event, raw) => {
+    if (!permitted(event)) return denied()
+    if (active || selecting) return busy()
+    const params = chartVendorOptions(raw)
+    if (!params || !options.pickVendor) return fail('invalid-options', 'Choose a supported vendor mapping for local history.')
+    const controller = new AbortController()
+    const job = { owner: event.sender, controller }
+    normalization = job
+    selecting = true
+    const epoch = context
+    const stop = () => controller.abort()
+    const current = () => permitted(event) && context === epoch
+    event.sender.once('destroyed', stop)
+    let owned: string | undefined
+    try {
+      const file = await options.pickVendor(event, params.vendor)
+      if (!current()) return expired()
+      if (!file || controller.signal.aborted) return fail('cancelled', 'No history file was converted.')
+      const source = await readSelection(file, 128n * 1024n * 1024n)
+      if (!source || source.format !== (params.vendor === 'tradingview' ? 'csv' : 'txt') || source.identity.size === 0n) {
+        return fail('invalid-file', 'Choose the mapped vendor export format, up to 128 MiB.')
+      }
+      const runtime = await options.runtime()
+      if (!current()) return expired()
+      if (controller.signal.aborted) return fail('cancelled', 'No history file was converted.')
+      if (!runtime || !path.isAbsolute(runtime.python)) return fail('runtime', 'Local Python is unavailable.')
+      if (!await unchanged(source)) return changed()
+      owned = await mkdtemp(path.join(os.tmpdir(), 'pono-chart-normalized-'))
+      const target = path.join(owned, 'normalized.csv')
+      const result = await runLocalJson({
+        runtime, script: path.join(options.skillDir(), 'scripts', 'import_vendor_bars.py'),
+        args: [source.file, ...params.args, '--output=' + target, '--max-output-rows=250000'],
+        trustedSiblingImport: true, signal: controller.signal, ms: 120_000, limit: 64 * 1024,
+        failure: stderr => /vendor file changed/i.test(stderr) ? changed() : /ambiguous|nonexistent|timezone|tzdata|offset/i.test(stderr)
+          ? fail('invalid-time', 'Check the export timezone and add explicit offsets for ambiguous or missing local times.')
+          : /row limit/i.test(stderr)
+            ? fail('source-limit', 'The export has more than 250,000 rows. Export a shorter history file.')
+            : fail('invalid-vendor-data', 'The selected file does not match the vendor mapping.')
+      })
+      if (!current()) return expired()
+      if (controller.signal.aborted) return fail('cancelled', 'History conversion stopped.')
+      if (!result.ok) return result
+      if (!await unchanged(source)) return changed()
+      const { first, last, count } = result.result
+      if (!instant(first) || !instant(last) || Date.parse(last) < Date.parse(first) || !integer(count, 1, 250_000)) {
+        return fail('invalid-output', 'The vendor importer returned an invalid history receipt.')
+      }
+      if (process.platform !== 'win32') await chmod(target, 0o400)
+      const grant = await readSelection(target, 256n * 1024n * 1024n)
+      if (!await unchanged(source)) return changed()
+      if (!grant || grant.format !== 'csv' || !current()) return expired()
+      if (controller.signal.aborted) return fail('cancelled', 'History conversion stopped.')
+      const originalName = path.basename(source.file)
+      const name = originalName + ' (normalized)'
+      const selected = assignGrant(event.sender, { ...grant, format: 'csv' }, owned, name)
+      owned = undefined
+      return { ok: true, selection: { token: selected.token, name, format: 'csv' },
+        normalization: { originalName, vendor: params.vendor, count, first, last, seconds: params.seconds,
+          inputTimeLabel: params.inputTimeLabel, outputTimeLabel: 'start', outputTimezone: 'UTC',
+          timezone: params.timezone, closePolicy: params.closePolicy, priceType: params.priceType,
+          volumeColumn: params.volumeColumn } }
+    } catch {
+      return fail('invalid-file', 'The vendor history file could not be converted locally.')
+    } finally {
+      event.sender.removeListener('destroyed', stop)
+      if (owned) await rm(owned, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 }).catch(() => undefined)
+      if (normalization === job) normalization = undefined
+      selecting = false
+    }
+  })
+  ipc.handle('hermes:pono-chart:release', async (event, token) => {
+    const grant = grants.get(event.sender)
+    if (!permitted(event) || !grant || grant.token !== token) return false
+    dispose(grant)
+    return true
+  })
   ipc.handle('hermes:pono-chart:pick', event => select(event, false))
   ipc.handle('hermes:pono-chart:reload', (event, raw) => select(event, true, raw))
   ipc.handle('hermes:pono-chart:cancel', event => {
-    if (!permitted(event) || active?.owner !== event.sender) return false
-    active.controller.abort()
+    if (!permitted(event)) return false
+    const job = active?.owner === event.sender ? active : normalization?.owner === event.sender ? normalization : undefined
+    if (!job) return false
+    job.controller.abort()
     return true
   })
   ipc.handle('hermes:pono-chart:inspect', async (event, raw): Promise<Analysis> => {
@@ -317,7 +434,8 @@ export function registerPonoChartIpc(
     } catch {
       return fail('analysis-failed', 'The chart source could not be inspected.')
     } finally {
-      if (grant.retired || (grant.index && !grant.index.manifest)) await clearIndex(grant)
+      if (grant.retired) await cleanup(grant)
+      else if (grant.index && !grant.index.manifest) await clearIndex(grant)
       progress(event.sender, 'idle')
       if (active === job) active = undefined
     }
@@ -397,13 +515,15 @@ export function registerPonoChartIpc(
       return fail('analysis-failed', 'The chart data window could not be opened.')
     } finally {
       event.sender.removeListener('destroyed', stop)
-      if (grant.retired || (grant.index && !grant.index.manifest)) await clearIndex(grant)
+      if (grant.retired) await cleanup(grant)
+      else if (grant.index && !grant.index.manifest) await clearIndex(grant)
       progress(event.sender, 'idle')
       if (active === job) active = undefined
     }
   })
   return () => {
     context++
+    normalization?.controller.abort()
     for (const grant of liveGrants) dispose(grant)
   }
 }

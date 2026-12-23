@@ -5,12 +5,14 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from bars import analyze, column_names
+from chart_window import identity, same_open_source
 
 UTC = timezone.utc
 OHLC = ('open', 'high', 'low', 'close')
@@ -99,7 +101,7 @@ def ninjatrader_minute(stream, args):
                    **dict(zip(OHLC, (value.strip() for value in vals[1:5]))))
 
 
-def write_new(rows, target, symbol, source, seconds):
+def write_new(rows, target, symbol, source, seconds, max_rows=None, validate_source=None):
     if target.suffix.lower() != '.csv':
         raise ValueError('--output must name a new .csv file')
     if target.exists() or target.is_symlink():
@@ -111,12 +113,16 @@ def write_new(rows, target, symbol, source, seconds):
             writer.writeheader()
 
             def tee():
-                for row in rows:
+                for n, row in enumerate(rows, 1):
+                    if max_rows is not None and n > max_rows:
+                        raise ValueError('Normalized output row limit exceeded')
                     writer.writerow(row)
                     yield row
 
             result = analyze(tee(), symbol, source, seconds)
             json.dumps(result, allow_nan=False)
+        if validate_source is not None:
+            validate_source()
         # Same filesystem. Publish the validated file exclusively; never
         # replace an existing path or leave an invalid partial destination.
         try:
@@ -146,7 +152,10 @@ def main():
     p.add_argument('--exclude', action='append', nargs=2, default=[], metavar=('START', 'END'))
     p.add_argument('--level', type=float)
     p.add_argument('--output', type=Path, help='Write all normalized rows to a new .csv instead of selecting a coverage window')
+    p.add_argument('--max-output-rows', type=int)
     a = p.parse_args()
+    if a.max_output_rows is not None and (not a.output or not 1 <= a.max_output_rows <= 250_000):
+        p.error('--max-output-rows requires --output and a limit from 1 to 250000')
     a.symbol = a.symbol.strip().upper()
     if not re.fullmatch(r'[A-Z0-9][A-Z0-9._:/!& +\-]{0,95}', a.symbol):
         p.error('Use an explicit, valid instrument or contract identifier')
@@ -169,13 +178,26 @@ def main():
         a.seconds = 60
         mapping, source, label = ninjatrader_minute, f'NinjaTrader Historical Minute ({a.price_type})', 'end'
     try:
-        with a.file.open(encoding='utf-8-sig', newline='') as f:
+        initial = a.file.lstat()
+        if not stat.S_ISREG(initial.st_mode):
+            raise ValueError('Choose a regular vendor export, not a symbolic link')
+        before = identity(initial)
+        def opener(name, flags):
+            return os.open(name, flags | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+        with open(a.file, encoding='utf-8-sig', newline='', opener=opener) as f:
+            opened = identity(os.fstat(f.fileno()))
+            if not same_open_source(before, opened) or identity(a.file.lstat()) != before:
+                raise ValueError('Vendor file changed before reading')
+            def validate_source():
+                if identity(os.fstat(f.fileno())) != opened or identity(a.file.lstat()) != before:
+                    raise ValueError('Vendor file changed while reading')
             rows = mapping(f, a)
             if a.output:
-                result = write_new(rows, a.output, a.symbol, source, a.seconds)
+                result = write_new(rows, a.output, a.symbol, source, a.seconds, a.max_output_rows, validate_source)
             else:
                 result = analyze(rows, a.symbol, source, a.seconds, a.level,
                                  start=a.start, end=a.end, excludes=a.exclude)
+                validate_source()
         result['import'] = dict(vendor=a.vendor, input_time_label=label, output_time_label='start',
                                 output_timezone='UTC', naive_timezone=a.timezone,
                                 drop_last=a.drop_last, price_type=a.price_type,

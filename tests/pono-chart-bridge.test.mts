@@ -39,6 +39,7 @@ function fixture(dir: string, file: string) {
     expectedUrl: () => doc,
     isWindowTrusted: event => event.sender === owner.sender || event.sender === secondary.sender,
     pick: async () => { picks++; beforePickerReturns(); return nextPick },
+    pickVendor: async () => { picks++; beforePickerReturns(); return nextPick },
     skillDir: () => dir,
     runtime: async () => ({ python }),
     onProgress: (_owner, state) => { progress.push(state); onProgress(state) }
@@ -305,5 +306,61 @@ test('real indexed inspect, recent and adjacent history reuse one normalized imp
   } finally {
     u.invalidate()
     await rm(work, { force: true, recursive: true })
+  }
+})
+
+test('vendor mapping only reads picker-selected sources and issues disposable normal chart tokens', async () => {
+  const work = await mkdtemp(path.join(os.tmpdir(), 'pono-vendor-fixtures-'))
+  const temp = path.join(work, 'owned')
+  await mkdir(temp)
+  const old = process.env.TMPDIR
+  process.env.TMPDIR = temp
+  const source = path.join(work, 'tv.csv')
+  const nt = path.join(work, 'minute.txt')
+  const original = 'time,open,high,low,close\n2025-06-03T09:31:00,100,102,99,101\n2025-06-03T09:32:00,101,103,99,102\n'
+  await writeFile(source, original)
+  await writeFile(nt, '20250603 133100;100;102;99;101;7\n')
+  const u = fixture(skillDir, source)
+  const tv = { vendor:'tradingview', symbol:'MNQ', seconds:60, timeLabel:'end', closePolicy:'drop-last', timezone:'America/New_York' }
+  const ninja = { vendor:'ninjatrader-minute', symbol:'MNQ', priceType:'last' }
+  try {
+    const prior = await u.call('pick')
+    assert.equal((await u.call('normalize', { ...tv, path: nt })).error.code, 'invalid-options')
+    assert.equal((await u.call('normalize', ninja)).error.code, 'invalid-file')
+    u.beforePick(() => { void u.call('cancel') })
+    assert.equal((await u.call('normalize', tv)).error.code, 'cancelled')
+    u.beforePick(() => {})
+    assert.equal((await u.call('reload', { token: prior.selection.token })).ok, true)
+    const result = await u.call('normalize', tv)
+    assert.equal(result.ok, true, JSON.stringify(result))
+    assert.deepEqual([result.normalization.first, result.normalization.last, result.normalization.count],
+      ['2025-06-03T13:30:00+00:00', '2025-06-03T13:30:00+00:00', 1])
+    assert.ok(!JSON.stringify(result).includes(work))
+    assert.equal(await readFile(source, 'utf8'), original)
+    const token = result.selection.token
+    const report = await u.call('window', { ...opts, token })
+    assert.equal(report.ok, true)
+    assert.equal(report.result.bars[0].volume, null)
+    assert.equal((await u.call('window', { ...opts, token }, u.secondary)).error.code, 'selection-expired')
+    assert.equal(await u.call('release', token), true)
+    assert.equal((await u.call('window', { ...opts, token })).error.code, 'selection-expired')
+    await writeFile(source, 'time,open,high,low,close\n2025-11-02T01:30:00,100,102,99,101\n')
+    assert.equal((await u.call('normalize', { ...tv, closePolicy: 'closed' })).error.code, 'invalid-time')
+    u.setPick(nt)
+    const other = await u.call('normalize', ninja)
+    assert.equal(other.ok, true, JSON.stringify(other))
+    assert.equal(other.normalization.first, result.normalization.first)
+    assert.equal((await u.call('window', { ...opts, token: other.selection.token })).result.bars[0].volume, 7)
+    u.invalidate()
+    assert.equal((await u.call('window', { ...opts, token: other.selection.token })).error.code, 'selection-expired')
+    if (process.platform !== 'win32') {
+      for (let i = 0; i < 30 && (await readdir(temp)).length > 0; i++) await new Promise(resolve => setTimeout(resolve, 15))
+      assert.deepEqual(await readdir(temp), [])
+    }
+  } finally {
+    u.invalidate()
+    if (old === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = old
+    await rm(work, { recursive: true, force: true })
   }
 })

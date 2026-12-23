@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 
 import { type ChartBar, type ChartWindow, type ChartStyle, type DisplayZone, type IndicatorPeriods, PriceChartPlot } from './price-chart-plot'
 
@@ -7,6 +7,25 @@ import { ObservedChart } from './observed-chart'
 type FileGrant = { token: string; name: string; format: 'csv' | 'parquet' }
 type Failure = { ok: false; error: { code: string; message: string } }
 type Pick = { ok: true; selection: FileGrant } | Failure
+type VendorMapping =
+  | { vendor: 'tradingview'; symbol: string; seconds: number; timeLabel: 'start' | 'end'; closePolicy: 'closed' | 'drop-last'; timezone?: string; volumeColumn?: string }
+  | { vendor: 'ninjatrader-minute'; symbol: string; priceType: 'last' | 'bid' | 'ask' }
+type NormalizationReceipt = {
+  originalName: string
+  vendor: VendorMapping['vendor']
+  count: number
+  first: string
+  last: string
+  seconds: number
+  inputTimeLabel: 'start' | 'end'
+  outputTimeLabel: 'start'
+  outputTimezone: 'UTC'
+  timezone?: string
+  closePolicy?: 'closed' | 'drop-last'
+  priceType?: 'last' | 'bid' | 'ask'
+  volumeColumn?: string
+}
+type Normalize = { ok: true; selection: FileGrant; normalization: NormalizationReceipt } | Failure
 type Request = {
   token: string
   symbol: string
@@ -38,6 +57,8 @@ type ChartMetadata = {
 type ChartBridge = {
   ponoChartInspect?(request: { token: string }): Promise<{ ok: true; result: ChartMetadata } | Failure>
   ponoChartPick(): Promise<Pick>
+  ponoChartNormalize?(mapping: VendorMapping): Promise<Normalize>
+  ponoChartRelease?(token: string): Promise<boolean>
   ponoChartReload(request: { token: string }): Promise<Pick>
   ponoChartWindow(request: Request): Promise<{ ok: true; result: ChartWindow } | Failure>
   ponoChartCancel(): Promise<boolean>
@@ -113,6 +134,24 @@ function chartHints(metadata: ChartMetadata) {
   }
 }
 
+function normalizationHints(receipt: NormalizationReceipt, mapping: VendorMapping) {
+  const seconds = mapping.vendor === 'tradingview' ? mapping.seconds : 60
+  const first = Date.parse(receipt.first), last = Date.parse(receipt.last)
+  if (receipt.vendor !== mapping.vendor || receipt.seconds !== seconds ||
+      receipt.outputTimezone !== 'UTC' || receipt.outputTimeLabel !== 'start' ||
+      receipt.inputTimeLabel !== (mapping.vendor === 'tradingview' ? mapping.timeLabel : 'end') ||
+      !receipt.originalName || !Number.isSafeInteger(receipt.count) || receipt.count < 1 || receipt.count > 250000 ||
+      !Number.isFinite(first) || !Number.isFinite(last) || last < first ||
+      !explicitIso.test(receipt.first) || !explicitIso.test(receipt.last) ||
+      !/(Z|\+00:00)$/.test(receipt.first) || !/(Z|\+00:00)$/.test(receipt.last) ||
+      (mapping.vendor === 'tradingview' && (receipt.closePolicy !== mapping.closePolicy ||
+        receipt.timezone !== mapping.timezone || receipt.volumeColumn !== mapping.volumeColumn)) ||
+      (mapping.vendor === 'ninjatrader-minute' && receipt.priceType !== mapping.priceType)) return null
+  const recent = Math.max(first, last - (pageLimit - 1) * seconds * 1000)
+  return { symbol: mapping.symbol, confirmed: seconds, measured: seconds, start: new Date(recent).toISOString(),
+    end: new Date(last + seconds * 1000).toISOString(), count: receipt.count }
+}
+
 function readBridge(): Partial<ChartBridge> | undefined {
   return window.hermesDesktop as (typeof window.hermesDesktop & Partial<ChartBridge>) | undefined
 }
@@ -120,6 +159,8 @@ function readBridge(): Partial<ChartBridge> | undefined {
 export function PriceChart() {
   const native = readBridge()
   const [grant, setGrant] = useState<FileGrant | null>(null)
+  const [vendor, setVendor] = useState<VendorMapping['vendor'] | ''>('')
+  const [normalization, setNormalization] = useState<NormalizationReceipt | null>(null)
   const [hint, setHint] = useState<ReturnType<typeof chartHints>>(null)
   const [noAutomatic, setNoAutomatic] = useState(false)
   const [renderer, setRenderer] = useState<'strict' | 'observed'>('strict')
@@ -128,16 +169,23 @@ export function PriceChart() {
   const [snapshot, setSnapshot] = useState<ChartWindow | null>(null)
   const [request, setRequest] = useState<Request | null>(null)
   const [previous, setPrevious] = useState<string[]>([])
-  const [activity, setActivity] = useState<'pick' | 'load' | null>(null)
+  const [activity, setActivity] = useState<'pick' | 'load' | 'normalize' | null>(null)
   const [progress, setProgress] = useState<'indexing' | 'loading' | 'idle'>('idle')
   const busy = Boolean(activity)
   const [error, setError] = useState<Failure['error'] | null>(null)
   const active = useRef(0)
+  const managed = useRef<string | null>(null)
+  const releaseManaged = useCallback((token: string | null) => {
+    if (token) void native?.ponoChartRelease?.(token).catch(() => {})
+    if (managed.current === token) managed.current = null
+  }, [native])
 
   useEffect(() => {
     const stopProgress = native?.onPonoChartProgress?.(setProgress)
     const off = native?.onPonoChartInvalidated?.(() => {
       active.current++
+      releaseManaged(managed.current)
+      setNormalization(null)
       setGrant(null)
       setHint(null)
       setNoAutomatic(false)
@@ -152,9 +200,10 @@ export function PriceChart() {
       stopProgress?.()
       off?.()
       active.current++
+      releaseManaged(managed.current)
       void native?.ponoChartCancel?.().catch(() => {})
     }
-  }, [native])
+  }, [native, releaseManaged])
 
   async function choose(reload = false) {
     if (busy || !native?.ponoChartPick) return
@@ -168,6 +217,8 @@ export function PriceChart() {
           : await native.ponoChartPick()
       if (current !== active.current) return
       if (response.ok) {
+        releaseManaged(managed.current)
+        setNormalization(null)
         setSnapshot(null)
         setRequest(null)
         setPrevious([])
@@ -211,6 +262,92 @@ export function PriceChart() {
         setProgress('idle')
       }
     }
+  }
+
+  async function normalize(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy || !native?.ponoChartNormalize || !vendor) return
+    const form = new FormData(event.currentTarget)
+    const value = (key: string) => String(form.get(key) ?? '').trim()
+    const symbol = value('vendor-symbol')
+    let mapping: VendorMapping
+    if (!symbol) {
+      setError({ code: 'invalid-options', message: 'Enter the exact symbol in this vendor export.' })
+      return
+    }
+    if (vendor === 'tradingview') {
+      const seconds = Number(value('vendor-seconds')), timeLabel = value('vendor-time-label'), closePolicy = value('vendor-close-policy')
+      const timezone = value('vendor-timezone'), volumeColumn = value('vendor-volume-column')
+      if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > 86400 ||
+          (timeLabel !== 'start' && timeLabel !== 'end') || (closePolicy !== 'closed' && closePolicy !== 'drop-last')) {
+        setError({ code: 'invalid-options', message: 'Confirm the original interval, timestamp convention and treatment of an unfinished final bar.' })
+        return
+      }
+      mapping = { vendor, symbol, seconds, timeLabel, closePolicy, ...(timezone ? { timezone } : {}), ...(volumeColumn ? { volumeColumn } : {}) }
+    } else {
+      const priceType = value('vendor-price-type')
+      if (priceType !== 'last' && priceType !== 'bid' && priceType !== 'ask') {
+        setError({ code: 'invalid-options', message: 'Choose the price type used by this NinjaTrader export.' })
+        return
+      }
+      mapping = { vendor, symbol, priceType }
+    }
+    const current = ++active.current
+    setActivity('normalize')
+    setError(null)
+    try {
+      const response = await native.ponoChartNormalize(mapping)
+      if (current !== active.current) {
+        if (response.ok) releaseManaged(response.selection.token)
+        return
+      }
+      if (!response.ok) {
+        if (response.error.code !== 'cancelled') setError(response.error)
+        return
+      }
+      // A successful native conversion assigned a new grant and retired the old one.
+      // Never chart a result before validating and displaying its receipt.
+      releaseManaged(managed.current)
+      const preview = response.normalization && normalizationHints(response.normalization, mapping)
+      if (!preview || response.selection.format !== 'csv') {
+        releaseManaged(response.selection.token)
+        setGrant(null)
+        setHint(null)
+        setNormalization(null)
+        setSnapshot(null)
+        setRequest(null)
+        setPrevious([])
+        setError({ code: 'invalid-output', message: 'The vendor history conversion returned an invalid preview.' })
+        return
+      }
+      managed.current = response.selection.token
+      setGrant(response.selection)
+      setHint(preview)
+      setNormalization(response.normalization)
+      setNoAutomatic(false)
+      setSnapshot(null)
+      setRequest(null)
+      setPrevious([])
+    } catch {
+      if (current === active.current) setError({ code: 'unavailable', message: 'Could not convert this local vendor export.' })
+    } finally {
+      if (current === active.current) {
+        setActivity(null)
+        setProgress('idle')
+      }
+    }
+  }
+
+  function discardNormalization() {
+    releaseManaged(managed.current)
+    setGrant(null)
+    setHint(null)
+    setNormalization(null)
+    setNoAutomatic(false)
+    setSnapshot(null)
+    setRequest(null)
+    setPrevious([])
+    setError(null)
   }
 
   async function load(next: Request, prior: string[]) {
@@ -313,18 +450,20 @@ export function PriceChart() {
   }
 
   const useDemo = () => {
+    if (normalization) discardNormalization()
     setSnapshot(demo)
     setError(null)
     setRequest(null)
     setPrevious([])
   }
   const canPick = Boolean(native?.ponoChartPick && native.ponoChartWindow)
+  const canNormalize = Boolean(native?.ponoChartNormalize && native.ponoChartWindow)
 
   return (
     <section className="pono-workbench-card pono-chart-card" aria-label="Chart your own data">
       <p className="pono-workbench-kicker">Local file · Not live</p>
       <h3>Chart your own data</h3>
-      <p>Open a local OHLC file, or try a synthetic example. Files stay on this computer.</p>
+      <p>Open a normalized local OHLC CSV or Parquet file with bar-start timestamps, import a known vendor export, or try a synthetic example. Files stay on this computer.</p>
       <div className="pono-workbench-actions">
         {canPick && (
           <button
@@ -340,6 +479,10 @@ export function PriceChart() {
           View synthetic chart
         </button>
         {activity === 'pick' && <span role="status">Opening the file picker…</span>}
+        {activity === 'normalize' && <>
+          <span role="status">Choosing or converting the local vendor history…</span>
+          {native?.ponoChartCancel && <button className={action} type="button" onClick={() => void native.ponoChartCancel?.().catch(() => false)}>Cancel conversion</button>}
+        </>}
         {activity === 'load' && (
           <>
             <span role="status">
@@ -360,7 +503,62 @@ export function PriceChart() {
         )}
       </div>
       {!canPick && <p>Opening a CSV or Parquet file requires the desktop app.</p>}
-      {grant && canPick && (
+      {canNormalize && (
+        <details>
+          <summary>Import TradingView or NinjaTrader history</summary>
+          <form className="pono-workbench-form" aria-label="Vendor history mapping" onSubmit={normalize}>
+            <p>Use this mapping only for the matching original export. The app converts it locally into UTC bar starts before it can be charted. This converter accepts up to 128 MiB and 250,000 output rows. For larger data, export a normalized bar-start CSV or Parquet and use Choose chart file. Native workbooks and unknown formats are not supported by this importer.</p>
+            <fieldset disabled={busy} className="pono-workbench-fields">
+              <label>
+                Vendor export <select value={vendor} onChange={event => setVendor(event.target.value === 'tradingview' ? 'tradingview' : event.target.value === 'ninjatrader-minute' ? 'ninjatrader-minute' : '')} required>
+                  <option value="">Choose the original export type</option>
+                  <option value="tradingview">TradingView chart CSV</option>
+                  <option value="ninjatrader-minute">NinjaTrader Historical Minute TXT</option>
+                </select>
+              </label>
+              {vendor && <label>Export symbol <input name="vendor-symbol" placeholder="e.g. MNQH27" required maxLength={64} /></label>}
+              {vendor === 'tradingview' && <>
+                <label>Original bar interval (seconds) <input name="vendor-seconds" type="number" min={1} max={86400} step={1} required placeholder="e.g. 60 for one minute" /></label>
+                <label>Original timestamp convention <select name="vendor-time-label" required defaultValue="">
+                  <option value="">Confirm the original convention</option>
+                  <option value="start">Bar start</option>
+                  <option value="end">Bar end</option>
+                </select></label>
+                <label>Timezone for naive times (optional) <input name="vendor-timezone" maxLength={64} placeholder="e.g. America/New_York" /></label>
+                <label>Final bar treatment <select name="vendor-close-policy" required defaultValue="">
+                  <option value="">Confirm whether the last bar is closed</option>
+                  <option value="closed">All bars confirmed closed</option>
+                  <option value="drop-last">Drop last bar (may be incomplete)</option>
+                </select></label>
+                <label>Exact volume column (optional) <input name="vendor-volume-column" maxLength={64} placeholder="Leave blank if unknown" /></label>
+              </>}
+              {vendor === 'ninjatrader-minute' && <label>Export price type <select name="vendor-price-type" required defaultValue="">
+                  <option value="">Choose the exported price type</option>
+                  <option value="last">Last</option>
+                  <option value="bid">Bid</option>
+                  <option value="ask">Ask</option>
+              </select></label>}
+            </fieldset>
+            {vendor === 'tradingview' && <p>Use the actual interval and start/end convention of your export. An IANA timezone is needed for timestamps lacking explicit offsets; ambiguous daylight-saving times require explicit offsets. Leave volume blank if its source column is unknown.</p>}
+            {vendor === 'ninjatrader-minute' && <p>NinjaTrader Historical Minute TXT uses fixed 60-second bars stamped at the UTC bar end. The app subtracts one minute before charting. Choose the price type used for this export.</p>}
+            <button className={action} type="submit" disabled={busy || !vendor}>Choose vendor file and convert</button>
+          </form>
+        </details>
+      )}
+      {normalization && (
+        <section className="pono-workbench-form" aria-label="Vendor normalization preview">
+          <h4>Review converted history</h4>
+          <p><strong>{normalization.originalName}</strong> · {normalization.vendor === 'tradingview' ? 'TradingView chart CSV' : 'NinjaTrader Historical Minute TXT'}</p>
+          <p>{normalization.count} normalized bars · {normalization.seconds}s interval · original bar {normalization.inputTimeLabel} → UTC bar starts.</p>
+          <p>First: {normalization.first} · Last: {normalization.last} (normalized UTC starts).</p>
+          <p>{normalization.closePolicy === 'drop-last' ? 'Last bar omitted.' : normalization.closePolicy === 'closed' ? 'All bars declared closed.' : `Price type: ${normalization.priceType}.`}
+            {normalization.timezone && ` Naive timestamps: ${normalization.timezone}.`}{normalization.volumeColumn && ` Volume: ${normalization.volumeColumn}.`}
+          </p>
+          <p>The converted copy is temporary and read-only; the chart request below is prefilled with the most recent available interval (up to 360 wall-clock slots). Review it and choose Load chart window. Repeat conversion to incorporate changes to the original export.</p>
+          <button className={action} type="button" disabled={busy} onClick={discardNormalization}>Discard converted history</button>
+        </section>
+      )}
+      {grant && (canPick || canNormalize) && (
         <form key={grant.token} className="pono-workbench-form" aria-label="Chart window" onSubmit={submit}>
           <p>
             <strong>{grant.name}</strong> · {grant.format.toUpperCase()} · normalized OHLC file with bar-start
@@ -386,6 +584,7 @@ export function PriceChart() {
               Chart symbol{' '}
               <input
                 name="symbol"
+                readOnly={Boolean(normalization)}
                 defaultValue={hint?.symbol ?? ''}
                 required
                 maxLength={64}
@@ -393,12 +592,13 @@ export function PriceChart() {
               />
             </label>
             <label>
-              Source label (optional) <input name="source" maxLength={128} placeholder="Label this file's source" />
+              Source label (optional) <input name="source" maxLength={128} defaultValue={normalization ? normalization.vendor === 'tradingview' ? 'TradingView chart CSV' : `NinjaTrader Historical Minute (${normalization.priceType})` : ''} placeholder="Label this file's source" />
             </label>
             <label>
               File bar interval (seconds){' '}
               <input
                 name="seconds"
+                readOnly={Boolean(normalization)}
                 required
                 type="number"
                 inputMode="numeric"
@@ -442,7 +642,7 @@ export function PriceChart() {
             <button className={`${action} pono-workbench-primary`} type="submit" disabled={busy}>
               Load chart window
             </button>
-            {error?.code === 'file-changed' && native?.ponoChartReload && (
+            {error?.code === 'file-changed' && !normalization && native?.ponoChartReload && (
               <button className={action} type="button" disabled={busy} onClick={() => void choose(true)}>
                 Reload changed file
               </button>
