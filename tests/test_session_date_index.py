@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import date, timedelta, datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -140,7 +141,7 @@ class SessionDateTests(unittest.TestCase):
         self.result(self.run_cli('build'))
         self.reject(self.run_cli('query','--start','2024-02-28T00:00:00Z','--end','2024-03-01T00:00:00Z',
                                  meta=('--symbol','DEMO','--seconds','60'),script=SKILL/'chart_index.py'), 'Unsupported chart index')
-        with sqlite3.connect(self.index) as db:
+        with closing(sqlite3.connect(self.index)) as db:
             db.execute('PRAGMA application_id=0x504F4E43')
         self.reject(self.query(), 'Unsupported session-date index')
 
