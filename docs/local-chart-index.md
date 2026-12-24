@@ -33,12 +33,54 @@ volume where present, and a date/price readout. Confirm the exact instrument,
 source, native period and closed bars before indexing. Its
 normalized CSV accepts the existing time/date aliases and OHLCV fields; its
 date field must be a literal valid `YYYY-MM-DD` (no datetime or whitespace).
-A regular source file is limited to 2 GiB and 2 million input records (including duplicates). CSV logical records are limited to 1 Mi characters and either format to 256 fields. Optional Parquet requires a native Arrow date column. A date column represented
+The desktop date-only file picker accepts nonempty CSV or Parquet files up to
+512 MiB. The separate Python index accepts regular files up to 2 GiB; both
+routes enforce the index's 2 million input record limit (including duplicates).
+CSV logical records are limited to 1 Mi characters and either format to 256
+fields. Optional Parquet requires a native Arrow date column. A date column represented
 as a string or datetime in Parquet is rejected. A canonical symbol/period column,
 if present, must agree with the explicitly supplied values. All rows must be
 closed. Supply the true native period; the route deliberately cannot determine
 whether a given label is a week-start, week-end, month-start or month-end from
 its spelling. It never adjusts labels for holidays or generates new dates.
+
+### Import NinjaTrader's built-in Daily export
+
+[NinjaTrader Historical Data Export](https://static.ninjatrader.com/support/helpGuides/nt8/exporting.htm)
+can produce a headerless Day text file in its
+[documented Daily format](https://static.ninjatrader.com/support/helpGuides/nt8/importing.htm):
+six semicolon-separated fields, starting with a compact `yyyyMMdd` date.
+The desktop date-only picker does not accept that TXT format directly.
+Keep the original file and create a separate normalized comma CSV: add the
+header shown below, expand each compact date to its literal `YYYY-MM-DD`
+label, and preserve the five price/volume fields without rounding or
+aggregation. Reject invalid dates, extra fields, and intraday timestamps
+rather than silently converting them. Changing the extension alone is
+not enough.
+
+For example, these synthetic Daily TXT rows:
+
+```text
+20261222;100;105;99;104;10
+20261223;104;108;103;107;12
+```
+
+become this new CSV:
+
+```csv
+date,open,high,low,close,volume
+2026-12-22,100,105,99,104,10
+2026-12-23,104,108,103,107,12
+```
+
+Select the new CSV in Daily / weekly / monthly, choose Daily, and confirm
+the actual instrument, Last/Bid/Ask source and closed-bar status from the
+export settings. The date is a label, not a time instant: do not subtract a
+minute or apply a UTC/ET shift. Use the separate NinjaTrader Minute import
+route for the built-in minute export. Do not infer weekly or monthly bars
+from gaps in Daily data.
+
+### CLI example
 
 ```sh
 python overlay/skills/finance/pono-bars/scripts/session_date_index.py build chart.csv --index /absolute/user-temp/sessions.sqlite3 --period daily --symbol NQH27 --source "Local export"
