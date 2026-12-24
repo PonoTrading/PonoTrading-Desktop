@@ -27,7 +27,8 @@ class ConnectorCatalogTest(unittest.TestCase):
         self.assertNotIn("endpoint", by_id["tastytrade"])
         self.assertNotIn("example", by_id["webull-local"]["wizard"])
         self.assertEqual(by_id["tastytrade"]["wizard"]["example"]["fixed_environment"],
-                         {"TASTYTRADE_ENV": "sandbox", "TASTYTRADE_READ_ONLY": "1"})
+                         {"TASTYTRADE_ENV": "sandbox", "TASTYTRADE_READ_ONLY": "1",
+                          "TASTYTRADE_API_URL": "https://api.cert.tastyworks.com"})
 
     def test_offline_cli_guides_do_not_generate_install_or_unverified_auth_commands(self):
         cli = CATALOG.with_suffix(".py")

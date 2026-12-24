@@ -1,6 +1,6 @@
 # Trading integrations and local-first paths
 
-These are **separate sources**, not connections automatically enabled by desktop sign-in. The bundled Hermes skills `pono-bars` and `pono-ledger` launch local computations; both also run from a normal terminal without an AI account. The desktop does not automatically fetch external feeds, place orders, or synchronize journal or expense changes. A dedicated read-only FundedFlow connection supports manually requested snapshots, subject to explicit setup. The table below distinguishes actual offline functionality, official external sites, and options still to be implemented.
+These are **separate sources**, not connections automatically enabled by desktop sign-in. The bundled Hermes skills `pono-bars` and `pono-ledger` launch local computations; both also run from a normal terminal without an AI account. The desktop does not automatically fetch external feeds, place orders, or synchronize journal or expense changes. A dedicated read-only FundedFlow connection supports manually requested snapshots, subject to explicit setup. The table below distinguishes actual offline functionality, official external sites, and options still to be implemented. For current provider-specific setup steps (including Webull, Interactive Brokers and tastytrade), see the [bundled Pono connector guide](../overlay/skills/finance/pono-connectors/SKILL.md).
 
 | Workflow | Available path now | Integration boundary |
 | --- | --- | --- |

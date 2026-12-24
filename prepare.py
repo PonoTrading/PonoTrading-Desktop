@@ -112,6 +112,26 @@ def configure_gateway_presentation(output):
         target.write_bytes(data)
 
 
+def configure_windows_mcp_env_precedence(output):
+    """Keep explicit stdio env values authoritative for Windows ASCII aliases."""
+    target = output / 'tools/mcp/transport.py'
+    data = target.read_bytes()
+    anchor = (b'            if not getattr(value, "unset_ref", False):\n'
+              b'                env[key] = value\n')
+    replacement = (b'            if not getattr(value, "unset_ref", False):\n'
+                   b'                # Windows child environments are case-insensitive, but\n'
+                   b'                # this dict may include differently cased source names.\n'
+                   b'                # Remove ASCII aliases before the explicit assignment.\n'
+                   b'                if sys.platform == "win32" and key.isascii():\n'
+                   b'                    for alias in tuple(env):\n'
+                   b'                        if alias != key and alias.isascii() and alias.upper() == key.upper():\n'
+                   b'                            del env[alias]\n'
+                   b'                env[key] = value\n')
+    if data.count(anchor) != 1:
+        raise ValueError('Unexpected pinned MCP stdio environment assembly; review Windows env precedence.')
+    target.write_bytes(data.replace(anchor, replacement))
+
+
 def official_public_config(env):
     project = env.get('PONO_OFFICIAL_PUBLIC_PROJECT_URL', '').strip()
     key = env.get('PONO_OFFICIAL_PUBLIC_PUBLISHABLE_KEY', '').strip()
@@ -160,6 +180,7 @@ def assemble(archive, output, official_config=None):
             f'export const officialPonoPublishableKey = {json.dumps(key)}\n', encoding='utf-8')
     configure_klinecharts(output)
     configure_renderer_sources(output)
+    configure_windows_mcp_env_precedence(output)
     configure_gateway_presentation(output)
     configure_privacy(output)
     configure_presentation(output)

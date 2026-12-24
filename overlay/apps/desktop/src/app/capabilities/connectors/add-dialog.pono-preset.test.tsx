@@ -82,7 +82,40 @@ it('cannot save tastytrade until the user supplies the local build path', () => 
   expect(save.disabled).toBe(true)
   fireEvent.click(save)
   expect(addServerEntry).not.toHaveBeenCalled()
+  fireEvent.change(getByRole('textbox', { name: 'Script' }), { target: { value: '/tmp/tastytrade/dist/index.js' } })
+  expect(save.disabled).toBe(false)
+  expect(screen.queryByRole('button', { name: 'Edit JSON' })).toBeNull()
+  expect(addServerEntry).not.toHaveBeenCalled()
+  fireEvent.click(save)
+  expect(addServerEntry).toHaveBeenCalledExactlyOnceWith('pono-tastytrade', {
+    command: 'node', args: ['/tmp/tastytrade/dist/index.js'], env: {
+      TASTYTRADE_ENV: 'sandbox', TASTYTRADE_READ_ONLY: '1', TASTYTRADE_API_URL: 'https://api.cert.tastyworks.com'
+    }
+  })
   unmount()
+})
+
+it('blocks a conflicting named tastytrade draft without restricting ordinary custom connectors', () => {
+  const addServerEntry = vi.fn().mockResolvedValue(false)
+  const controller = { servers: {}, addServerEntry } as unknown as AddServerDialogProps['controller']
+  const preset = connectorSetupDraft('tastytrade')
+  if (!preset || !('env' in preset) || !preset.env) throw new Error('Expected local preset')
+  const conflicting: Partial<AddServerDraft> = { ...preset, transport: 'stdio',
+    args: [{ id: -1, value: '/tmp/tastytrade/dist/index.js' }],
+    passthrough: [{ id: 15, value: 'tastytrade_api_url' }] }
+  const dialog = (draft: Partial<AddServerDraft>) => <AddServerDialog controller={controller} initialDraft={draft} onOpenChange={vi.fn()} open profile="local" />
+  const named = render(dialog(conflicting))
+  const save = screen.getByRole('button', { name: 'Save' })
+  if (!(save instanceof HTMLButtonElement)) throw new Error('Expected a Save button')
+  expect(save.disabled).toBe(true)
+  fireEvent.click(save)
+  expect(addServerEntry).not.toHaveBeenCalled()
+  named.unmount()
+  render(dialog({ ...conflicting, name: 'my-custom-tastytrade' }))
+  const genericSave = screen.getByRole('button', { name: 'Save' })
+  if (!(genericSave instanceof HTMLButtonElement)) throw new Error('Expected a Save button')
+  expect(genericSave.disabled).toBe(false)
+  expect(screen.getByRole('button', { name: 'Edit JSON' })).toBeTruthy()
 })
 
 it.each([

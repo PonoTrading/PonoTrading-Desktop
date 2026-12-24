@@ -83,7 +83,7 @@ export const connectorSetupData = [
         "Node.js 22+ and official v1.1.1 source checkout; user runs npm ci and npm run build",
         "Choose the absolute path to your own dist/index.js; Save may start the existing native connector probe",
         "Sandbox OAuth client ID, client secret and refresh token through user-owned secure environment passthrough, not chat or config values",
-        "Explicit TASTYTRADE_ENV=sandbox and TASTYTRADE_READ_ONLY=1; review provider terms and live capabilities separately"
+        "Explicit sandbox endpoint (TASTYTRADE_API_URL=https://api.cert.tastyworks.com), TASTYTRADE_ENV=sandbox and TASTYTRADE_READ_ONLY=1; review provider terms and live capabilities separately"
       ],
       "connection_requires_user_approval": true,
       "example": {
@@ -94,7 +94,8 @@ export const connectorSetupData = [
         ],
         "fixed_environment": {
           "TASTYTRADE_ENV": "sandbox",
-          "TASTYTRADE_READ_ONLY": "1"
+          "TASTYTRADE_READ_ONLY": "1",
+          "TASTYTRADE_API_URL": "https://api.cert.tastyworks.com"
         },
         "credential_variable_names": [
           "TASTYTRADE_CLIENT_ID",
@@ -484,6 +485,26 @@ function localPath(path: string) {
 
 export function tastytradeLocalEntryReady(path: string) {
   return localPath(path)?.endsWith('/dist/index.js') ?? false
+}
+
+// Match the saved env map, including passthrough rows (which otherwise overwrite
+// explicit env values). Reject case variants too: Windows environment keys are
+// case-insensitive. Ordinary custom connector setup is not affected.
+export function tastytradeSandboxDraftReady(draft: {
+  transport: string
+  args: readonly { value: string }[]
+  env: readonly { key: string; value: string }[]
+  passthrough: readonly { value: string }[]
+}) {
+  if (draft.transport !== 'stdio' || !tastytradeLocalEntryReady(draft.args[0]?.value ?? '')) return false
+  const provider = connectorSetupData.find(item => item.id === 'tastytrade')
+  if (!provider) return false
+  const fixed = provider.wizard.example.fixed_environment
+  return Object.entries(fixed).every(([key, value]) => {
+    const matches = draft.env.filter(row => row.key.trim().toUpperCase() === key)
+    return matches.length === 1 && matches[0].key.trim() === key && matches[0].value === value &&
+      !draft.passthrough.some(row => row.value.trim().toUpperCase() === key)
+  })
 }
 
 export function ponoLocalAdapterScript(id: string | undefined) {

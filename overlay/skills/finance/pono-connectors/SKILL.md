@@ -68,8 +68,20 @@ into config, chat, or a generated command. The wizard has no credential
 inputs. The [official source](https://github.com/tastytrade/tastytrade-mcp)
 is MIT for software and separately licensed in NOTICE for bundled documentation;
 retain both if distributing it. It is a user-managed local stdio process, not
-a hosted endpoint or a published npm package or image. Set sandbox and read-only
-explicitly: the upstream server otherwise defaults to production and sandbox
+a hosted endpoint or a published npm package or image. The named sandbox draft
+sets `TASTYTRADE_ENV=sandbox`, `TASTYTRADE_READ_ONLY=1` and
+`TASTYTRADE_API_URL=https://api.cert.tastyworks.com` explicitly, because the
+[provider's URL override](https://github.com/tastytrade/tastytrade-mcp/blob/v1.1.1/README.md#choosing-an-environment)
+takes precedence over the environment selector (the
+[official sandbox base URL](https://developer.tastytrade.com/docs/sandbox/) is distinct
+from production). Keep these settings unchanged in the guided draft; use the ordinary
+custom connector form if you intentionally want a different environment. Before
+using brokerage tools, check the startup endpoint and MCP initialize instructions, and
+verify that tools/list excludes write/destructive capabilities; discovery needs no
+broker account request. This draft is not a runtime attestation of a user-built
+binary or a later-edited configuration. On Windows, the assembled Hermes launcher reconciles differently cased ASCII
+source names before applying explicitly configured environment values. As with any
+connector, verify the provider's reported environment at startup. The server otherwise defaults to production and sandbox
 REST market data and market metrics are unavailable. [API terms](https://assets.tastyworks.com/production/documents/USA/open_api_terms_and_conditions.pdf)
 require approval for third-party software/API integrators and restrict bulk
 collection, storage and redistribution. User-managed official MCP does not

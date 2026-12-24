@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import type { ProfileScope } from '@/hermes'
 import { useI18n } from '@/i18n'
-import { krakenMarketDraftReady, ponoLocalAdapterReady, ponoLocalAdapterScript, tastytradeLocalEntryReady } from '@/pono/workspace/connector-setup-data'
+import { krakenMarketDraftReady, ponoLocalAdapterReady, ponoLocalAdapterScript, tastytradeSandboxDraftReady } from '@/pono/workspace/connector-setup-data'
 import { notifyError } from '@/store/notifications'
 
 import { McpJsonEditor } from '../mcp/mcp-editor'
@@ -42,8 +42,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
   const tastyPreset = initialDraft?.name === 'pono-tastytrade'
   const localPreset = initialDraft?.transport === 'stdio'
   const adapterScript = ponoLocalAdapterScript(initialDraft?.name)
-  const missingLocalEntry = tastyPreset && draft.transport === 'stdio' &&
-    !tastytradeLocalEntryReady(draft.args[0]?.value ?? '')
+  const missingLocalEntry = tastyPreset && !tastytradeSandboxDraftReady(draft)
   const missingAdapter = adapterScript !== undefined &&
     (draft.transport !== 'stdio' || !ponoLocalAdapterReady(draft.command, draft.args.map(row => row.value), adapterScript))
   const missingKraken = krakenDraft &&
@@ -120,7 +119,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
               <p role="note">
                 Opening this draft does not install or start anything. Saving tells Hermes to probe this server;
                 for Alpaca, uvx may fetch the pinned package. Review before saving.
-                {tastyPreset && ' Enter the absolute path to dist/index.js from your official tastytrade build in the first argument.'}
+                {tastyPreset && ' Enter the absolute path to dist/index.js from your official tastytrade build in the first argument. Keep the three fixed sandbox settings (endpoint, environment and read-only) unchanged; for a different setup use the ordinary Add server form.'}
                 {initialDraft?.name === 'pono-topstepx' &&
                   ' TopstepX requires separate paid API access. Start on your personal device; Topstep allows private-server read-only analytics but prohibits sending orders from a remote server. This adapter only reads positions.'}
                 {adapterScript && ` Enter the absolute path to Python in your own MCP SDK environment, then the absolute path to ${adapterScript} as the sole argument. Create the Python environment and install the optional SDK separately before saving.`}
@@ -191,7 +190,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile, initi
             </Button>
           ) : (
             <>
-              {!reviewAuth && !krakenDraft && (
+              {!reviewAuth && !krakenDraft && !tastyPreset && (
                 <Button onClick={openRaw} size="sm" variant="outline">
                   {copy.editJson}
                 </Button>

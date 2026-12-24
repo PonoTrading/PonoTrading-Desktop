@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { connectorSetupData, connectorSetupDraft, connectorSetupRoute, krakenMarketDraftReady, tastytradeLocalEntryReady } from './connector-setup-data'
+import { connectorSetupData, connectorSetupDraft, connectorSetupRoute, krakenMarketDraftReady, tastytradeLocalEntryReady, tastytradeSandboxDraftReady } from './connector-setup-data'
 import { ConnectorSetupPanel } from './connector-setup-panel'
 
 afterEach(() => {
@@ -76,7 +76,7 @@ describe('ConnectorSetupPanel', () => {
     expect(alpaca).toMatchObject({ command: 'uvx', transport: 'stdio', args: [{ value: 'alpaca-mcp-server==2.4.1' }] })
     expect(alpaca).toMatchObject({ env: [{ key: 'ALPACA_PAPER_TRADE', value: 'true' }, { key: 'ALPACA_TOOLSETS' }] })
     expect(connectorSetupDraft('tastytrade')).toMatchObject({ command: 'node', args: [{ value: '' }],
-      env: [{ key: 'TASTYTRADE_ENV', value: 'sandbox' }, { key: 'TASTYTRADE_READ_ONLY', value: '1' }] })
+      env: [{ key: 'TASTYTRADE_ENV', value: 'sandbox' }, { key: 'TASTYTRADE_READ_ONLY', value: '1' }, { key: 'TASTYTRADE_API_URL', value: 'https://api.cert.tastyworks.com' }] })
     expect(tastytradeLocalEntryReady('/broker/build/dist/index.js')).toBe(true)
     expect(tastytradeLocalEntryReady(String.raw`C:\Broker Tools\dist\index.js`)).toBe(true)
     expect(tastytradeLocalEntryReady('../dist/index.js')).toBe(false)
@@ -84,6 +84,25 @@ describe('ConnectorSetupPanel', () => {
     expect(tastytradeLocalEntryReady('//net/dist/index.js')).toBe(false)
     expect(connectorSetupRoute('alpaca')).toBe('/capabilities?tab=connectors&ponoSetup=alpaca')
     expect(connectorSetupRoute('tastytrade')).toBe('/capabilities?tab=connectors&ponoSetup=tastytrade')
+  })
+
+  it('rejects missing, edited, or duplicate tastytrade sandbox settings and passthrough overrides', () => {
+    const preset = connectorSetupDraft('tastytrade')
+    if (!preset || !('env' in preset) || !preset.env) throw new Error('Expected local preset')
+    const env = [...preset.env]
+    const valid = { transport: 'stdio', args: [{ value: '/tmp/tastytrade/dist/index.js' }], env, passthrough: [] }
+    expect(tastytradeSandboxDraftReady(valid)).toBe(true)
+    expect(tastytradeSandboxDraftReady({ ...valid, transport: 'http' })).toBe(false)
+    expect(tastytradeSandboxDraftReady({ ...valid, args: [{ value: 'dist/index.js' }] })).toBe(false)
+    expect(tastytradeSandboxDraftReady({ ...valid, env: env.slice(0, -1) })).toBe(false)
+    for (const key of ['TASTYTRADE_API_URL', 'TASTYTRADE_ENV', 'TASTYTRADE_READ_ONLY']) {
+      expect(tastytradeSandboxDraftReady({ ...valid, env: env.map(row => row.key === key ? { ...row, value: 'wrong' } : row) })).toBe(false)
+      expect(tastytradeSandboxDraftReady({ ...valid, env: [...env, { key: key.toLowerCase(), value: 'wrong' }] })).toBe(false)
+      expect(tastytradeSandboxDraftReady({ ...valid, env: [...env, { key, value: 'wrong' }] })).toBe(false)
+      expect(tastytradeSandboxDraftReady({ ...valid, passthrough: [{ value: key.toLowerCase() }] })).toBe(false)
+      expect(tastytradeSandboxDraftReady({ ...valid, passthrough: [{ value: key }] })).toBe(false)
+    }
+    expect(tastytradeSandboxDraftReady({ ...valid, passthrough: [{ value: 'TASTYTRADE_CLIENT_ID' }] })).toBe(true)
   })
 
   it('keeps new provider guides discoverable without pre-filling or starting a connector', () => {
